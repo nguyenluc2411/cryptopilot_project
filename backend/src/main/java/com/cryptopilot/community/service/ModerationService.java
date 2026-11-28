@@ -25,7 +25,7 @@ public interface ModerationService {
     /**
      * Decides all open reports of a post together and applies the decision.
      *
-     * @throws com.cryptopilot.common.exception.BusinessException MSG41 when the post has no open report, MSG39 when
+     * @throws com.cryptopilot.common.exception.BusinessException MSG41 when the post has no open report, MSG62 when
      *     BAN_USER names an administrator's post
      */
     ModerationDecisionResponse decide(UUID moderator, UUID postId, ModerationDecisionRequest request);

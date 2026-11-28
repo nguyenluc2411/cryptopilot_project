@@ -215,7 +215,7 @@ public interface UserApi {
      *
      * @return {@code true} when this call banned the account, {@code false} when it was banned already
      * @throws com.cryptopilot.common.exception.BusinessException {@code RESOURCE_NOT_FOUND} when no such account
-     *     exists, {@code ACCOUNT_STATUS_TRANSITION_INVALID} (MSG39) for an administrator, whom moderation never bans
+     *     exists, {@code MODERATION_BAN_ADMIN_REFUSED} (MSG62) for an administrator, whom moderation never bans
      *     (BR-58)
      */
     boolean banForModeration(UUID userId, Instant at);

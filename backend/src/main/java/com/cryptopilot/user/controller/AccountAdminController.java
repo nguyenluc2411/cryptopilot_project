@@ -70,7 +70,7 @@ public class AccountAdminController {
 
     @Operation(summary = "Lock an ACTIVE account and end its sessions (BR-06)")
     @ApiResponse(responseCode = "200", description = "The account")
-    @ApiResponse(responseCode = "409", description = "MSG39: not ACTIVE, one's own account, or the last active admin")
+    @ApiResponse(responseCode = "409", description = "MSG64: not ACTIVE, one's own account, or the last active admin")
     @PostMapping("/{id}/lock")
     public AdminUserDetailResponse lock(
             @AuthenticationPrincipal Jwt caller,
@@ -81,7 +81,7 @@ public class AccountAdminController {
 
     @Operation(summary = "Unlock a LOCKED account")
     @ApiResponse(responseCode = "200", description = "The account")
-    @ApiResponse(responseCode = "409", description = "MSG39: not LOCKED")
+    @ApiResponse(responseCode = "409", description = "MSG64: not LOCKED")
     @PostMapping("/{id}/unlock")
     public AdminUserDetailResponse unlock(
             @AuthenticationPrincipal Jwt caller,
@@ -94,7 +94,7 @@ public class AccountAdminController {
     @ApiResponse(responseCode = "200", description = "The account")
     @ApiResponse(
             responseCode = "409",
-            description = "MSG39: banned already, one's own account, or the last active admin")
+            description = "MSG64: banned already, one's own account, or the last active admin")
     @PostMapping("/{id}/ban")
     public AdminUserDetailResponse ban(
             @AuthenticationPrincipal Jwt caller,
@@ -105,7 +105,7 @@ public class AccountAdminController {
 
     @Operation(summary = "Change the role and end the account's sessions")
     @ApiResponse(responseCode = "200", description = "The account")
-    @ApiResponse(responseCode = "409", description = "MSG39: one's own account, or demoting the last active admin")
+    @ApiResponse(responseCode = "409", description = "MSG64: one's own account, or demoting the last active admin")
     @PutMapping("/{id}/role")
     public AdminUserDetailResponse changeRole(
             @AuthenticationPrincipal Jwt caller, @PathVariable UUID id, @Valid @RequestBody ChangeRoleRequest request) {

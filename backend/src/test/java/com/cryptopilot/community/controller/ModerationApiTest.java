@@ -263,7 +263,8 @@ class ModerationApiTest {
 
         decide(admin, announcement, "{\"action\": \"BAN_USER\"}")
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.messageCode").value("MSG39"));
+                .andExpect(jsonPath("$.code").value("MODERATION_BAN_ADMIN_REFUSED"))
+                .andExpect(jsonPath("$.messageCode").value("MSG62"));
 
         assertThat(postStatus(announcement)).isEqualTo("PUBLISHED");
         assertThat(statuses(announcement)).containsOnly("OPEN");

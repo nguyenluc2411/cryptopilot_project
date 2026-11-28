@@ -184,7 +184,8 @@ class AccountAdminApiTest {
     void BR58_noAdministratorActsOnTheirOwnAccount_orOnTheLastActiveOne() throws Exception {
         action(admin, "lock", "Self")
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("ACCOUNT_STATUS_TRANSITION_INVALID"));
+                .andExpect(jsonPath("$.code").value("ACCOUNT_STATUS_TRANSITION_INVALID"))
+                .andExpect(jsonPath("$.messageCode").value("MSG64"));
         role(admin, "TRADER").andExpect(status().isConflict());
 
         UUID other = account("ADMIN", "Second Admin");

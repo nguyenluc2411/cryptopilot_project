@@ -45,7 +45,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * SCR-34 and SCR-35. An action loads the account row-locked, checks BR-58 against the caller and the other ACTIVE
- * administrators, applies the transition of {@link UserAccount} (which refuses an illegal one with MSG39), audits it
+ * administrators, applies the transition of {@link UserAccount} (which refuses an illegal one with MSG64), audits it
  * with the reason, and ends the account's sessions through {@link AccountSuspended} when it locks, bans or changes
  * the role: {@code auth} revokes them in the same transaction.
  *
