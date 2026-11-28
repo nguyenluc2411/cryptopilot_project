@@ -317,7 +317,7 @@ public class TradingPlanServiceImpl implements TradingPlanService {
         if (!activated) {
             return detail(stored);
         }
-        // Written before the orders that name it (trade_order.plan_id).
+        // Written before the orders that name it (the plan id of a paper order).
         plans.flush();
         orderPlacer.getObject().place(TradingPlanApiImpl.termsOf(stored));
         return detail(plans.findById(stored.getId()).orElseThrow());

@@ -159,6 +159,9 @@ foreach ($wanted in $data.pairs) {
 # 2. The ACTIVE plans of demo.free, as demo.free.
 $plans = $data.freePlans
 $freeToken = Get-AccessToken $plans.account $env:DEMO_PASSWORD
+# A plan is carried out on the Trader's demo account (RF-33, D-117: one engine), so the account is opened first;
+# opening is idempotent (TR-04).
+Invoke-Api -Method Post -Path '/api/v1/paper/account' -Token $freeToken | Out-Null
 $active = (Invoke-Api -Method Get -Path '/api/v1/plans?tab=ACTIVE&pageSize=100' -Token $freeToken).total
 if ($active -ge [int]$plans.count) {
     Write-Host "  $($plans.account): $active ACTIVE plans, unchanged"

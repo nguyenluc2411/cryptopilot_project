@@ -662,7 +662,11 @@ trading_journal,entry_fee_amount,numeric,28,8,YES
 trading_journal,entry_liquidity,character varying,,,YES
 trading_journal,entry_price,numeric,28,12,NO
 trading_journal,entry_time,timestamp with time zone,,,NO
+trading_journal,exit_fee_amount,numeric,28,8,NO
+trading_journal,exit_notional,numeric,28,12,NO
 trading_journal,exit_price,numeric,28,12,YES
+trading_journal,exit_quantity,numeric,28,12,NO
+trading_journal,exit_realized_pnl,numeric,28,8,NO
 trading_journal,exit_time,timestamp with time zone,,,YES
 trading_journal,fee_amount,numeric,28,8,YES
 trading_journal,fill_indicators,jsonb,,,YES
@@ -670,17 +674,19 @@ trading_journal,funding_fee_amount,numeric,28,8,YES
 trading_journal,funding_incomplete,boolean,,,NO
 trading_journal,journal_id,uuid,,,NO
 trading_journal,lessons_learned,text,,,YES
-trading_journal,leverage,integer,32,0,YES
 trading_journal,level_change_count,integer,32,0,NO
+trading_journal,leverage,integer,32,0,YES
 trading_journal,liquidation_price,numeric,28,12,YES
 trading_journal,market_type,character varying,,,NO
 trading_journal,max_adverse_price,numeric,28,12,YES
 trading_journal,max_favorable_price,numeric,28,12,YES
+trading_journal,missing_funding_times,ARRAY,,,YES
 trading_journal,mistakes,text,,,YES
 trading_journal,original_stop_loss_price,numeric,28,12,YES
 trading_journal,original_take_profit_price,numeric,28,12,YES
-trading_journal,missing_funding_times,ARRAY,,,YES
 trading_journal,pair_id,uuid,,,NO
+trading_journal,paper_order_id,uuid,,,YES
+trading_journal,paper_position_id,uuid,,,YES
 trading_journal,plan_id,uuid,,,YES
 trading_journal,planned_entry_price,numeric,28,12,YES
 trading_journal,quantity,numeric,28,12,NO

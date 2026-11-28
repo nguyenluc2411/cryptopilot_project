@@ -34,7 +34,7 @@ public interface TradingPlanRepository extends Repository<TradingPlan, UUID> {
 
     /**
      * Writes what is saved at once: a plan being activated is stored before the paper orders that name it (RF-33,
-     * {@code trade_order.plan_id}).
+     * the plan id of a paper order).
      */
     void flush();
 
