@@ -73,7 +73,7 @@ public class ModerationController {
     @ApiResponse(
             responseCode = "409",
             description =
-                    "MSG39: BAN_USER on an administrator's post (BR-58); MSG43 (`DATA_CONFLICT`): the post changed"
+                    "MSG62: BAN_USER on an administrator's post (BR-58); MSG43 (`DATA_CONFLICT`): the post changed"
                             + " meanwhile, e.g. hidden by a ban of its author just decided; deciding again succeeds")
     @PostMapping("/reports-queue/{postId}/decision")
     public ModerationDecisionResponse decide(
@@ -131,7 +131,7 @@ public class ModerationController {
     @ApiResponse(responseCode = "404", description = "MSG41: no such comment, or it has no open report")
     @ApiResponse(
             responseCode = "409",
-            description = "MSG39: BAN_USER on an administrator's comment (BR-58); MSG43 (`DATA_CONFLICT`): the comment"
+            description = "MSG62: BAN_USER on an administrator's comment (BR-58); MSG43 (`DATA_CONFLICT`): the comment"
                     + " changed meanwhile, e.g. hidden by a ban of its author just decided; deciding again succeeds")
     @PostMapping("/comment-reports-queue/{commentId}/decision")
     public CommentModerationDecisionResponse decideComment(

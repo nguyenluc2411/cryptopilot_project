@@ -33,15 +33,15 @@ public interface AccountAdminService {
     /** One account in full; MSG41 when unknown. */
     AdminUserDetailResponse get(UUID userId);
 
-    /** ACTIVE to LOCKED. MSG39 from another status, for the caller's own account, or for the last ACTIVE admin. */
+    /** ACTIVE to LOCKED. MSG64 from another status, for the caller's own account, or for the last ACTIVE admin. */
     AdminUserDetailResponse lock(UUID adminId, UUID userId, String reason);
 
-    /** LOCKED to ACTIVE. MSG39 from another status. */
+    /** LOCKED to ACTIVE. MSG64 from another status. */
     AdminUserDetailResponse unlock(UUID adminId, UUID userId, String reason);
 
-    /** ACTIVE or LOCKED to BANNED, for good. MSG39 when already banned, for oneself, or for the last ACTIVE admin. */
+    /** ACTIVE or LOCKED to BANNED, for good. MSG64 when already banned, for oneself, or for the last ACTIVE admin. */
     AdminUserDetailResponse ban(UUID adminId, UUID userId, String reason);
 
-    /** Assigns the role. MSG39 for oneself, or when it would demote the last ACTIVE admin. */
+    /** Assigns the role. MSG64 for oneself, or when it would demote the last ACTIVE admin. */
     AdminUserDetailResponse changeRole(UUID adminId, UUID userId, Role role, String reason);
 }

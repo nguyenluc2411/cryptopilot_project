@@ -31,7 +31,8 @@ class ErrorCodeTest {
             Map.entry(ErrorCode.SESSION_EXPIRED, "MSG44 401"),
             Map.entry(ErrorCode.EMAIL_NOT_VERIFIED, "MSG11 403"),
             Map.entry(ErrorCode.EMAIL_ALREADY_VERIFIED, "MSG07 409"),
-            Map.entry(ErrorCode.ACCOUNT_STATUS_TRANSITION_INVALID, "MSG39 409"),
+            Map.entry(ErrorCode.ACCOUNT_STATUS_TRANSITION_INVALID, "MSG64 409"),
+            Map.entry(ErrorCode.MODERATION_BAN_ADMIN_REFUSED, "MSG62 409"),
             Map.entry(ErrorCode.TOKEN_INVALID_OR_EXPIRED, "MSG07 400"),
             Map.entry(ErrorCode.EMAIL_ALREADY_REGISTERED, "MSG04 409"),
             Map.entry(ErrorCode.PASSWORD_POLICY_VIOLATION, "MSG03 400"),
@@ -112,9 +113,9 @@ class ErrorCodeTest {
             Map.entry(ErrorCode.PAYMENT_GATEWAY_DISABLED, "MSG43 409"),
             Map.entry(ErrorCode.PAYMENT_GATEWAY_UNAVAILABLE, "MSG43 503"),
             Map.entry(ErrorCode.ORDER_NOT_AWAITING_HANDLING, "MSG43 409"),
-            Map.entry(ErrorCode.ORDER_ALREADY_PENDING, "MSG43 409"),
+            Map.entry(ErrorCode.ORDER_ALREADY_PENDING, "MSG61 409"),
             Map.entry(ErrorCode.MARKET_DATA_UNAVAILABLE, "MSG43 503"),
-            Map.entry(ErrorCode.TRADING_PAUSED, "MSG57 503"),
+            Map.entry(ErrorCode.TRADING_PAUSED, "MSG63 503"),
             Map.entry(ErrorCode.CHART_DRAWING_LIMIT_REACHED, "MSG43 409"),
             Map.entry(ErrorCode.CHART_LAYOUT_LIMIT_REACHED, "MSG43 409"));
 

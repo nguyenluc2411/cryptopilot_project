@@ -259,7 +259,7 @@ public class UserServiceImpl implements UserService {
                 .orElseThrow(() -> new ResourceNotFoundException("UserAccount", userId));
         if (account.getRole() == Role.ADMIN) {
             throw new BusinessException(
-                    ErrorCode.ACCOUNT_STATUS_TRANSITION_INVALID, "moderation does not ban administrator " + userId);
+                    ErrorCode.MODERATION_BAN_ADMIN_REFUSED, "moderation does not ban administrator " + userId);
         }
         if (account.getAccountStatus() == AccountStatus.BANNED) {
             return false;

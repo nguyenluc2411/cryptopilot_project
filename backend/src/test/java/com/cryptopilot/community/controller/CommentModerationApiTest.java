@@ -169,7 +169,8 @@ class CommentModerationApiTest {
 
         decide(admin, adminComment, "BAN_USER")
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.messageCode").value("MSG39"));
+                .andExpect(jsonPath("$.code").value("MODERATION_BAN_ADMIN_REFUSED"))
+                .andExpect(jsonPath("$.messageCode").value("MSG62"));
 
         assertThat(commentStatus(adminComment)).isEqualTo("PUBLISHED");
         assertThat(reportStatuses(adminComment)).containsOnly("OPEN");
