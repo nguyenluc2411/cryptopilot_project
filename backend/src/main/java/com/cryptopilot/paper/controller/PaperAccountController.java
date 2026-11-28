@@ -5,7 +5,9 @@ import com.cryptopilot.common.web.PageResponse;
 import com.cryptopilot.paper.dto.request.TransferRequest;
 import com.cryptopilot.paper.dto.response.LedgerEntryResponse;
 import com.cryptopilot.paper.dto.response.PaperAccountResponse;
+import com.cryptopilot.paper.dto.response.ResetQuotaResponse;
 import com.cryptopilot.paper.dto.response.TransferResponse;
+import com.cryptopilot.paper.dto.response.WalletResetResponse;
 import com.cryptopilot.paper.dto.response.WalletResponse;
 import com.cryptopilot.paper.model.LedgerQuery;
 import com.cryptopilot.paper.model.OpenedAccount;
@@ -13,6 +15,7 @@ import com.cryptopilot.paper.model.RecordedTransfer;
 import com.cryptopilot.paper.model.enums.LedgerEntryType;
 import com.cryptopilot.paper.model.enums.WalletType;
 import com.cryptopilot.paper.service.PaperAccountService;
+import com.cryptopilot.paper.service.PaperWalletResetService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -50,6 +53,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class PaperAccountController {
 
     private final PaperAccountService paper;
+    private final PaperWalletResetService resets;
 
     @Operation(summary = "Open the caller's paper account with the virtual funds, once (Q-T5); idempotent")
     @ApiResponse(responseCode = "201", description = "Opened now, with the funds granted")
@@ -79,6 +83,32 @@ public class PaperAccountController {
     @GetMapping("/wallets/{wallet}")
     public WalletResponse wallet(@AuthenticationPrincipal Jwt caller, @PathVariable WalletType wallet) {
         return paper.wallet(callerOf(caller), wallet);
+    }
+
+    @Operation(
+            summary = "Reset one wallet to its opening grant (D-86, Q-T5 revised); PRO 5 and PREMIUM 10 times per paid"
+                    + " period")
+    @ApiResponse(responseCode = "200", description = "The wallet as it is now and the resets left in the period")
+    @ApiResponse(responseCode = "400", description = "MSG01: the wallet is not SPOT or FUTURES")
+    @ApiResponse(responseCode = "401", description = "MSG44: no valid session")
+    @ApiResponse(responseCode = "403", description = "MSG29: the tier has no reset (FREE)")
+    @ApiResponse(responseCode = "404", description = "MSG41: the account is not opened yet")
+    @ApiResponse(
+            responseCode = "409",
+            description = "PAPER_RESET_OPEN_ORDERS or PAPER_RESET_OPEN_POSITIONS (MSG43): cancel the working orders or"
+                    + " close the Futures positions first; PAPER_RESET_LIMIT_REACHED (MSG27): the period's resets are"
+                    + " used")
+    @PostMapping("/wallets/{wallet}/reset")
+    public WalletResetResponse reset(@AuthenticationPrincipal Jwt caller, @PathVariable WalletType wallet) {
+        return resets.reset(callerOf(caller), wallet);
+    }
+
+    @Operation(summary = "The caller's demo wallet resets in the current paid period")
+    @ApiResponse(responseCode = "200", description = "Allowed, used and left, with the period's start")
+    @ApiResponse(responseCode = "401", description = "MSG44: no valid session")
+    @GetMapping("/resets")
+    public ResetQuotaResponse resetQuota(@AuthenticationPrincipal Jwt caller) {
+        return resets.quota(callerOf(caller));
     }
 
     @Operation(summary = "Move USDT between the Spot and Futures wallets; once per clientTransferId")

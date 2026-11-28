@@ -183,6 +183,15 @@ class TradingPauseGateApiTest {
                         {"asset": "USDT", "from": "FUTURES", "amount": 1}""", FUTURES_ONLY),
                 new Call("transfer into Futures", "POST", PAPER + "/transfers", Map.of(), """
                         {"asset": "USDT", "from": "SPOT", "amount": 1}""", NEVER),
+                // A reset values its wallet at the market's prices (D-86, Q-T5 revised).
+                new Call("reset the Spot wallet", "POST", PAPER + "/wallets/SPOT/reset", Map.of(), null, SPOT),
+                new Call(
+                        "reset the Futures wallet",
+                        "POST",
+                        PAPER + "/wallets/FUTURES/reset",
+                        Map.of(),
+                        null,
+                        FUTURES_ONLY),
                 // Reads that need no gate
                 new Call("futures order form warnings", "POST", FUTURES + "/order/warnings", Map.of(), """
                         {"symbol": "{symbol}", "side": "BUY", "type": "LIMIT", "timeInForce": "GTC", "price": "90",
@@ -329,9 +338,11 @@ class TradingPauseGateApiTest {
                 }
             }
         });
-        Set<String> placed = new TreeSet<>(
-                calls().map(call -> call.method() + " " + call.path().replace("{id}/", "{" + idName(call) + "}/"))
-                        .collect(Collectors.toSet()));
+        Set<String> placed = new TreeSet<>(calls().map(call -> call.method() + " "
+                        + call.path()
+                                .replace("{id}/", "{" + idName(call) + "}/")
+                                .replaceAll("/wallets/(SPOT|FUTURES)/", "/wallets/{wallet}/"))
+                .collect(Collectors.toSet()));
         placed.addAll(UNGATED);
         placed.addAll(PLANS_GATED);
 

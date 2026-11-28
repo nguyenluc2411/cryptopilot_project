@@ -10,10 +10,12 @@ import com.cryptopilot.billing.service.EntitlementService;
 import com.cryptopilot.common.exception.BusinessException;
 import com.cryptopilot.common.exception.ErrorCode;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -57,6 +59,12 @@ public class EntitlementServiceImpl implements EntitlementService {
     @Override
     public Set<UUID> holdersOf(PlanTier tier) {
         return tier == PlanTier.FREE ? Set.of() : subscribers.holdersOf(tier, clock.instant());
+    }
+
+    @Override
+    public Optional<Instant> paidPeriodStart(UUID userId) {
+        Objects.requireNonNull(userId, "userId must not be null");
+        return subscribers.lastPaidAt(userId, clock.instant());
     }
 
     @Override

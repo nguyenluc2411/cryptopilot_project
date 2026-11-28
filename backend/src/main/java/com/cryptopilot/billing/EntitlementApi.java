@@ -2,8 +2,10 @@ package com.cryptopilot.billing;
 
 import com.cryptopilot.billing.model.enums.Feature;
 import com.cryptopilot.billing.model.enums.PlanTier;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -34,6 +36,12 @@ public interface EntitlementApi {
 
     /** The users holding a subscription of this paid tier now (SCR-34's subscription filter); empty for FREE. */
     Set<UUID> holdersOf(PlanTier tier);
+
+    /**
+     * When the Trader's current paid period began: the last payment for a subscription (a new one, a renewal or an
+     * upgrade) while one is held now; empty on FREE. A quota per paid period counts from it.
+     */
+    Optional<Instant> paidPeriodStart(UUID userId);
 
     /** Whether the Trader's plan includes the feature: a switch that is on, or a limit that is unlimited or above 0. */
     boolean hasFeature(UUID userId, Feature feature);

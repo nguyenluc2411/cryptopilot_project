@@ -28,8 +28,8 @@ import org.junit.jupiter.api.Test;
 class PaperTradingBoundaryTest {
 
     /** The tables of paper trading since V47. */
-    private static final Pattern PAPER_TABLES =
-            Pattern.compile("\\b(wallet_balance|wallet_ledger_entry|order_list|trade_order|order_fill|equity_snapshot"
+    private static final Pattern PAPER_TABLES = Pattern.compile(
+            "\\b(wallet_balance|wallet_ledger_entry|wallet_reset|order_list|trade_order|order_fill|equity_snapshot"
                     + "|order_matching_watermark)\\b");
 
     private static final Path MAIN = Path.of("src", "main", "java", "com", "cryptopilot");

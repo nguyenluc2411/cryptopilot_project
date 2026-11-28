@@ -28,5 +28,8 @@ public enum LedgerEntryType {
     /** The clearance fee of a liquidation. */
     LIQUIDATION_FEE,
     /** The loss beyond a position's margin, which the insurance fund takes so the wallet stays whole (D-127). */
-    INSURANCE_COVER
+    INSURANCE_COVER,
+
+    /** A wallet set back to its opening grant by the Trader (D-86, Q-T5 revised 2026-11-28). */
+    RESET
 }

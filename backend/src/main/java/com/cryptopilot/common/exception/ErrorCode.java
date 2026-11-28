@@ -317,6 +317,25 @@ public enum ErrorCode {
     PAPER_INSUFFICIENT_BALANCE(HttpStatus.BAD_REQUEST, "MSG01"),
 
     /**
+     * A demo wallet cannot be reset while it holds a working order (D-86, Q-T5 revised; as Binance Demo Trading asks
+     * for pending orders to be cancelled first). 409, borrowing MSG43 like the other refusals of a state; the message
+     * arguments carry the wallet and the count of working orders.
+     */
+    PAPER_RESET_OPEN_ORDERS(HttpStatus.CONFLICT, "MSG43"),
+
+    /**
+     * The Futures wallet cannot be reset while a position is open: its margin and liquidation price stand on the
+     * wallet. 409, borrowing MSG43; the message arguments carry the count of open positions.
+     */
+    PAPER_RESET_OPEN_POSITIONS(HttpStatus.CONFLICT, "MSG43"),
+
+    /**
+     * The paid period's demo wallet resets are used up. 409 with MSG27, as {@link #PLAN_LIMIT_REACHED}: the message
+     * arguments carry the limit, the count used and the tier.
+     */
+    PAPER_RESET_LIMIT_REACHED(HttpStatus.CONFLICT, "MSG27"),
+
+    /**
      * The paper order has finished (filled, cancelled or expired), so it cannot be cancelled (TR-02). SRS 5.3 has no
      * text for this, so it borrows MSG43 like {@link #TRADING_PLAN_STATUS_TRANSITION_INVALID} (A-38). 409: the request
      * is valid and the order's current status refuses it; the response's message argument is that status.

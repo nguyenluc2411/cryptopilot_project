@@ -15,5 +15,7 @@ public enum LedgerRefType {
     /** A Futures position: its realized profit, fees and insurance cover (D-127). */
     POSITION,
     /** A funding settlement of a Futures position; the id names the position and the settlement (D-127). */
-    FUNDING
+    FUNDING,
+    /** A reset of a wallet to its opening grant; the id is the reset's. */
+    RESET
 }

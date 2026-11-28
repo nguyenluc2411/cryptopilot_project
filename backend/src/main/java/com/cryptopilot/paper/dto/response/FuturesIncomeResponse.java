@@ -10,8 +10,8 @@ import java.util.UUID;
  * the insurance fund took, written so the wallet always equals its history.
  *
  * @param symbol the pair of the position it comes from; empty for a transfer
- * @param incomeType TRANSFER, REALIZED_PNL, COMMISSION, FUNDING_FEE, INSURANCE_CLEAR (the liquidation clearance fee) or
- *     INSURANCE_COVER
+ * @param incomeType TRANSFER, REALIZED_PNL, COMMISSION, FUNDING_FEE, INSURANCE_CLEAR (the liquidation clearance fee),
+ *     INSURANCE_COVER or RESET (a reset of the wallet to its grant)
  * @param income the signed change, in USDT
  * @param asset USDT
  * @param info what it is, the CryptoPilot ledger type

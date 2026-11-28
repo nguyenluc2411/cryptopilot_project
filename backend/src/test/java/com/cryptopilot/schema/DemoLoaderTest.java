@@ -127,6 +127,7 @@ class DemoLoaderTest {
                 "trade_order",
                 "order_list",
                 "wallet_ledger_entry",
+                "wallet_reset",
                 "wallet_balance",
                 "equity_snapshot",
                 "order_matching_watermark")) {

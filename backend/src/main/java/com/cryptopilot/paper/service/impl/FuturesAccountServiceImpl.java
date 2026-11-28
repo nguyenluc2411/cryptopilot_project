@@ -87,7 +87,8 @@ public class FuturesAccountServiceImpl implements FuturesAccountService {
 
     /**
      * The exchange's income type of each ledger type of the Futures wallet (plan 7.2): the opening grant reads as a
-     * transfer in, the clearance fee of a liquidation as INSURANCE_CLEAR, and INSURANCE_COVER is CryptoPilot's own.
+     * transfer in, the clearance fee of a liquidation as INSURANCE_CLEAR; INSURANCE_COVER and RESET (a reset of the
+     * wallet to its grant) are CryptoPilot's own.
      */
     private static final Map<LedgerEntryType, String> INCOME = Map.of(
             LedgerEntryType.INITIAL_GRANT, "TRANSFER",
@@ -96,7 +97,8 @@ public class FuturesAccountServiceImpl implements FuturesAccountService {
             LedgerEntryType.FEE, "COMMISSION",
             LedgerEntryType.FUNDING_FEE, "FUNDING_FEE",
             LedgerEntryType.LIQUIDATION_FEE, "INSURANCE_CLEAR",
-            LedgerEntryType.INSURANCE_COVER, "INSURANCE_COVER");
+            LedgerEntryType.INSURANCE_COVER, "INSURANCE_COVER",
+            LedgerEntryType.RESET, "RESET");
 
     /** The tick of a price column, for a pair whose filters are no longer read. */
     private static final BigDecimal FINEST_TICK = BigDecimal.ONE.movePointLeft(FuturesMarginMath.PRICE_SCALE);

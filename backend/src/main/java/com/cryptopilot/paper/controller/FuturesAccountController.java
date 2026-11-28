@@ -83,7 +83,9 @@ public class FuturesAccountController {
     }
 
     @Operation(summary = "The Futures wallet's history, oldest first. Binance: GET /fapi/v1/income")
-    @ApiResponse(responseCode = "200", description = "The changes; INSURANCE_COVER is CryptoPilot's own type")
+    @ApiResponse(
+            responseCode = "200",
+            description = "The changes; INSURANCE_COVER and RESET are CryptoPilot's own types")
     @ApiResponse(
             responseCode = "400",
             description = "MSG15: an unknown incomeType, limit outside 1 … 1000, or startTime after endTime")
@@ -94,8 +96,8 @@ public class FuturesAccountController {
             @AuthenticationPrincipal Jwt caller,
             @Parameter(description = "The pair; every pair when absent") @RequestParam(required = false) String symbol,
             @Parameter(
-                            description = "TRANSFER, REALIZED_PNL, COMMISSION, FUNDING_FEE, INSURANCE_CLEAR or"
-                                    + " INSURANCE_COVER; every type when absent")
+                            description = "TRANSFER, REALIZED_PNL, COMMISSION, FUNDING_FEE, INSURANCE_CLEAR,"
+                                    + " INSURANCE_COVER or RESET; every type when absent")
                     @RequestParam(required = false)
                     String incomeType,
             @Parameter(description = "Written at or after, ISO-8601") @RequestParam(required = false) Instant startTime,
