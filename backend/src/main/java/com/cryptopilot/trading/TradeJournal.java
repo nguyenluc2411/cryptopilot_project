@@ -1,6 +1,8 @@
 package com.cryptopilot.trading;
 
 import com.cryptopilot.trading.model.enums.PositionStatus;
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -46,4 +48,10 @@ public interface TradeJournal {
      * @return the record's id; empty when the plan has no record
      */
     Optional<UUID> recordFillLearning(UUID planId, SimulatedFillLearning learning);
+
+    /**
+     * Closes the OPEN Spot position of a plan whose rest is below the pair's step, which no order can sell (UC-21):
+     * MANUAL, the rest exiting at {@code price}. Joins the caller's transaction; a position not OPEN is left as it is.
+     */
+    void closeRemainder(UUID positionId, BigDecimal price, Instant at);
 }

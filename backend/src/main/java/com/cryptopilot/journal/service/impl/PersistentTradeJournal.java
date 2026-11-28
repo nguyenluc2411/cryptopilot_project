@@ -11,7 +11,9 @@ import com.cryptopilot.trading.SimulatedFillLearning;
 import com.cryptopilot.trading.SimulatedLevelChange;
 import com.cryptopilot.trading.TradeJournal;
 import com.cryptopilot.trading.model.enums.PositionStatus;
+import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +24,7 @@ import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -48,6 +51,8 @@ public class PersistentTradeJournal implements TradeJournal {
     private final TradingJournalRepository records;
     private final LevelChangeLog levelChanges;
     private final Clock clock;
+    /** Closes a plan's Spot rest below the step; provided, as the fill journal reads the plans through trading. */
+    private final ObjectProvider<PaperFillJournal> fills;
 
     @Override
     @Transactional(readOnly = true)
@@ -114,5 +119,12 @@ public class PersistentTradeJournal implements TradeJournal {
             record.recordFillLearning(learning);
             return record.getId();
         });
+    }
+
+    /** Joins the caller's transaction: the close of the plan's position and of its record commit together. */
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void closeRemainder(UUID positionId, BigDecimal price, Instant at) {
+        fills.getObject().closeRemainder(positionId, price, at);
     }
 }

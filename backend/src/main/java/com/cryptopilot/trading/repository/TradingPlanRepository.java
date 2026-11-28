@@ -34,7 +34,7 @@ public interface TradingPlanRepository extends Repository<TradingPlan, UUID> {
 
     /**
      * Writes what is saved at once: a plan being activated is stored before the paper orders that name it (RF-33,
-     * {@code trade_order.plan_id}).
+     * the plan id of a paper order).
      */
     void flush();
 
@@ -71,6 +71,20 @@ public interface TradingPlanRepository extends Repository<TradingPlan, UUID> {
     @Query("select count(p) from TradingPlan p where p.userId = :userId"
             + " and p.status = com.cryptopilot.trading.model.enums.PlanStatus.ACTIVE")
     long countActive(UUID userId);
+
+    /** Whether the user has an ACTIVE plan on the pair's market other than {@code excluded} (RF-33). */
+    @Transactional(readOnly = true)
+    @Query("select count(p) > 0 from TradingPlan p where p.userId = :userId and p.pairId = :pairId"
+            + " and p.market = :market and p.id <> :excluded"
+            + " and p.status = com.cryptopilot.trading.model.enums.PlanStatus.ACTIVE")
+    boolean existsOtherActive(UUID userId, UUID pairId, MarketType market, UUID excluded);
+
+    /** The user's EXECUTED plans on the pair's market other than {@code excluded}: those that may hold a position. */
+    @Transactional(readOnly = true)
+    @Query("select p.id from TradingPlan p where p.userId = :userId and p.pairId = :pairId"
+            + " and p.market = :market and p.id <> :excluded"
+            + " and p.status = com.cryptopilot.trading.model.enums.PlanStatus.EXECUTED")
+    List<UUID> findOtherExecutedIds(UUID userId, UUID pairId, MarketType market, UUID excluded);
 
     /** The risk amount of the user's ACTIVE plans other than {@code excluded}, in USDT (BR-29 TOTAL_OPEN_RISK). */
     @Transactional(readOnly = true)

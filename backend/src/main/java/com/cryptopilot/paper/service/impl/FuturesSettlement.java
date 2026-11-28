@@ -48,6 +48,7 @@ import java.util.Optional;
 import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -104,6 +105,8 @@ class FuturesSettlement {
     private final EntityManager entityManager;
     private final FuturesCommissionPolicy commission;
     private final TradingPlanApi plans;
+    /** Places a filled plan entry's take profit and stop loss (RF-33); provided, as it places orders through here. */
+    private final ObjectProvider<PaperPlanServiceImpl> planOrders;
 
     /**
      * Executes up to {@code quantity} of the order at {@code price}.
@@ -270,6 +273,7 @@ class FuturesSettlement {
                         price,
                         liquidity == Liquidity.MAKER,
                         at);
+                planOrders.getObject().protectFilledEntry(account, order, price, at);
             }
         }
         feed.futuresOrder(account, order);

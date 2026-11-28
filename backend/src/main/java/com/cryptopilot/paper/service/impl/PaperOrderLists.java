@@ -5,6 +5,7 @@ import com.cryptopilot.common.exception.ErrorCode;
 import com.cryptopilot.common.exception.FieldValidationException;
 import com.cryptopilot.common.exception.ResourceNotFoundException;
 import com.cryptopilot.common.util.Rounding;
+import com.cryptopilot.common.util.UuidV7;
 import com.cryptopilot.market.CoinListing;
 import com.cryptopilot.market.MarketApi;
 import com.cryptopilot.market.PairCoins;
@@ -196,6 +197,52 @@ public class PaperOrderLists {
         }
         refresh(list);
         return new PlacedOrderList(response(list), true);
+    }
+
+    /**
+     * The take profit and stop loss sale of {@code quantity} for a plan's entry that has just filled: an OCO, or the
+     * STOP_LOSS alone without a take profit, placed as an OTOCO's pending OCO is when its working order fills. The
+     * caller checked the levels and the free coin, and calls this inside the fill; not transactional on purpose, so
+     * nothing here marks the fill rollback-only (RF-33).
+     */
+    public void protect(
+            PaperAccount account,
+            TradablePair pair,
+            PairCoins coins,
+            BigDecimal quantity,
+            BigDecimal takeProfit,
+            BigDecimal stopLoss,
+            Instant at) {
+        BigDecimal amount = quantity.setScale(Rounding.AMOUNT_SCALE, RoundingMode.UNNECESSARY);
+        if (takeProfit == null) {
+            PaperOrder stop = orders.save(PaperOrder.spotStop(
+                    account.userId(),
+                    pair.pairId(),
+                    UuidV7.next().toString(),
+                    OrderType.STOP_LOSS,
+                    OrderSide.SELL,
+                    null,
+                    stopLoss,
+                    null,
+                    null,
+                    amount));
+            CoinListing coin = lockedCoin(stop);
+            wallets.preload(account, WalletType.SPOT, coin);
+            wallets.lock(account, WalletType.SPOT, coin, stop.lockedAmount());
+            feed.order(account, stop);
+            arrival.awaitTrigger(account, stop);
+            return;
+        }
+        BigDecimal last =
+                market.currentLastPrice(MarketType.SPOT, pair.symbol()).orElse(takeProfit);
+        PaperOrderList list = lists.save(PaperOrderList.spot(account.userId(), pair.pairId(), OrderListType.OCO, null));
+        String key = list.getId().toString();
+        Quote quote = new Quote(pair, pair.filters(), last);
+        Oco oco = new Oco(OrderSide.SELL, amount, takeProfit, stopLoss, null, null, null, null);
+        PaperOrder profit = takeProfit(account, quote, key, oco, amount, true);
+        PaperOrder stop = stop(account, quote, key, oco, amount, last, true);
+        activateOco(account, pair, coins, profit, stop, at, FillSource.LIVE, null);
+        refresh(list);
     }
 
     /** How many orders a group adds to the account's open orders on the pair, its pending ones included. */

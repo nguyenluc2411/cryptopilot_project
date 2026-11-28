@@ -37,8 +37,9 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <ul>
  *   <li>Spot: a buy order opens one LONG record, its later fills add to it at their average price. A sale closes the
- *       Trader's open Spot records of the pair, oldest first, each by the part of the sale it takes; a record sold out
- *       closes at the average of its sales.
+ *       Trader's open Spot records of the pair, each by the part of the sale it takes: a plan's sale its own record
+ *       first, then the demo orders' records, then other plans', oldest first in each; a sale without a plan the demo
+ *       orders' records first. A record with less than one step of the pair left closes at the average of its sales.
  *   <li>Futures: one record per position, opened by its first fill and following its entry and largest quantity;
  *       closed with the position's own average close price, realised PnL, fees and funding.
  * </ul>
@@ -62,7 +63,7 @@ public class PaperFillJournal {
     private final EntityManager entities;
     private final Clock clock;
 
-    /** A Spot fill: a buy opens or adds to its order's record; a sale closes open records, oldest first. */
+    /** A Spot fill: a buy opens or adds to its order's record; a sale closes open records, its plan's first. */
     @EventListener
     @Transactional(propagation = Propagation.MANDATORY)
     public void on(PaperSpotFilled fill) {
@@ -158,7 +159,8 @@ public class PaperFillJournal {
     private void sold(PaperSpotFilled fill) {
         BigDecimal left = fill.quantity();
         String reason = spotReason(fill.orderType()).name();
-        for (TradingJournal record : records.findOpenPaperSpot(fill.userId(), fill.pairId())) {
+        BigDecimal step = spotStep(fill.pairId());
+        for (TradingJournal record : records.findOpenPaperSpot(fill.userId(), fill.pairId(), fill.planId())) {
             if (left.signum() <= 0) {
                 break;
             }
@@ -178,8 +180,8 @@ public class PaperFillJournal {
                     Rounding.toAmount(realized),
                     Rounding.toAmount(fill.feeInQuote().multiply(share)),
                     now);
-            boolean soldOut =
-                    taken.compareTo(open) == 0 && records.closeSoldOut(record.getId(), fill.at(), reason, now) == 1;
+            boolean soldOut = open.subtract(taken).compareTo(step) < 0
+                    && records.closeSoldOut(record.getId(), step, fill.at(), reason, now) == 1;
             TradingJournal current = refreshed(record.getId());
             if (soldOut) {
                 announceClose(current);
@@ -187,6 +189,46 @@ public class PaperFillJournal {
             }
             left = left.subtract(taken);
         }
+    }
+
+    /**
+     * Closes an OPEN Spot record of a plan whose rest is below the pair's step, so no order can sell it (UC-21): the
+     * rest exits at {@code price} with no fee, the close is MANUAL and announced as any plan close (MSG23).
+     *
+     * <p>Rule: BR-35; RF-33, RF-35.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void closeRemainder(UUID id, BigDecimal price, Instant at) {
+        TradingJournal record = refreshed(id);
+        if (record.getStatus() != com.cryptopilot.trading.model.enums.PositionStatus.OPEN
+                || record.getPaperOrderId() == null) {
+            return;
+        }
+        BigDecimal sold = record.getExitQuantity() == null ? BigDecimal.ZERO : record.getExitQuantity();
+        BigDecimal rest = record.getQuantity().subtract(sold);
+        Instant now = clock.instant();
+        if (rest.signum() > 0) {
+            records.addExit(
+                    id,
+                    rest,
+                    price.multiply(rest),
+                    Rounding.toAmount(price.subtract(record.getEntryPrice()).multiply(rest)),
+                    BigDecimal.ZERO,
+                    now);
+        }
+        BigDecimal step = spotStep(record.getPairId());
+        if (records.closeSoldOut(id, step, at, CloseReason.MANUAL.name(), now) == 1) {
+            announceClose(refreshed(id));
+            log.info("RF-35 journal {} closed without an order: {} left below the step {}", id, rest, step);
+        }
+    }
+
+    /** The pair's Spot step; without the pair, the smallest amount, so only an exact sale closes a record. */
+    private BigDecimal spotStep(UUID pairId) {
+        return market.tradablePair(pairId, MarketType.SPOT)
+                .map(pair -> pair.filters().stepSize())
+                .filter(step -> step.signum() > 0)
+                .orElse(BigDecimal.ONE.movePointLeft(Rounding.AMOUNT_SCALE));
     }
 
     /**

@@ -25,6 +25,7 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -65,6 +66,8 @@ public class SpotSettlement {
     private final QuoteUsdtRate usdtRates;
     private final TradingPlanApi plans;
     private final ApplicationEventPublisher events;
+    /** Places a filled plan entry's take profit and stop loss (RF-33); provided, as it places orders through here. */
+    private final ObjectProvider<PaperPlanServiceImpl> planOrders;
 
     /**
      * Executes {@code quantity} of the order at {@code price} and records the fill.
@@ -162,6 +165,7 @@ public class SpotSettlement {
                 tradedAt));
         if (order.getPlanId() != null) {
             plans.entryFilled(order.getPlanId(), order.getId(), buy, price, maker, tradedAt);
+            planOrders.getObject().protectFilledEntry(account, order, price, tradedAt);
         }
         return saved;
     }

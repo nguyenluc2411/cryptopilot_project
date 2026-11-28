@@ -121,6 +121,10 @@ public interface PaperFillRepository extends Repository<PaperFill, UUID> {
     @Query("select min(coalesce(f.sourceTime, f.tradedAt)) from PaperFill f where f.positionId = :positionId")
     Optional<Instant> firstFillAt(UUID positionId);
 
+    /** What a Spot buy order's fills left in the wallet: their quantity less the fee each took in the coin (TR-13). */
+    @Query("select coalesce(sum(f.fillQuantity - f.feeAmount), 0) from PaperFill f where f.orderId = :orderId")
+    BigDecimal baseHeldBy(UUID orderId);
+
     /** Writes a fill. Not transactional here; the unit of work is the calling service's. */
     PaperFill save(PaperFill fill);
 }

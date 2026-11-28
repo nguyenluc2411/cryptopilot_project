@@ -36,7 +36,7 @@ class PersistentTradeJournalTest {
     private final TradingJournalRepository records = mock(TradingJournalRepository.class);
     private final LevelChangeLog levelChanges = mock(LevelChangeLog.class);
     private final PersistentTradeJournal journal =
-            new PersistentTradeJournal(records, levelChanges, Clock.fixed(NOW, ZoneOffset.UTC));
+            new PersistentTradeJournal(records, levelChanges, Clock.fixed(NOW, ZoneOffset.UTC), mock());
 
     /** BR-70: the learning data of the plan's fill goes into its record, which is answered by id. */
     @Test

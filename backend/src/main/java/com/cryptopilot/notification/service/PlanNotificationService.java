@@ -1,5 +1,6 @@
 package com.cryptopilot.notification.service;
 
+import com.cryptopilot.paper.event.PlanEntryUnprotected;
 import com.cryptopilot.trading.event.PlanFilled;
 import com.cryptopilot.trading.event.PositionClosed;
 import com.cryptopilot.trading.event.SetupScoreDropped;
@@ -33,4 +34,7 @@ public interface PlanNotificationService {
 
     /** Tells the owner that a plan's entry filled with a setup score well below the one at activation (MSG55). */
     void setupScoreDropped(SetupScoreDropped event);
+
+    /** Tells the owner that a plan's entry filled on the demo account without its stop loss (MSG59). */
+    void entryUnprotected(PlanEntryUnprotected event);
 }

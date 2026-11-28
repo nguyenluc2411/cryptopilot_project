@@ -123,6 +123,28 @@ class FuturesOrderLists {
     }
 
     /**
+     * The take profit and stop loss of a plan's entry that has just opened its position: the two closing conditional
+     * orders on the mark price, grouped so one cancels the other, placed now as an opening order's two are once it
+     * executed. The caller checked the levels and calls this inside the fill; not transactional on purpose, so nothing
+     * here marks the fill rollback-only (RF-33).
+     *
+     * @param takeProfit the take profit's trigger, or {@code null}
+     */
+    void protect(PaperAccount account, PaperOrder opening, BigDecimal takeProfit, BigDecimal stopLoss, Instant at) {
+        PaperOrderList list = lists.save(PaperOrderList.futuresTpSl(opening.getUserId(), opening.getPairId(), null));
+        OrderSide closing = opening.getSide() == OrderSide.BUY ? OrderSide.SELL : OrderSide.BUY;
+        PaperOrder stop = orders.save(leg(opening, OrderType.STOP_MARKET, closing, stopLoss, WorkingType.MARK_PRICE)
+                .inList(list.getId(), true));
+        place(account, stop, at);
+        if (takeProfit != null) {
+            PaperOrder profit =
+                    orders.save(leg(opening, OrderType.TAKE_PROFIT_MARKET, closing, takeProfit, WorkingType.MARK_PRICE)
+                            .inList(list.getId(), true));
+            place(account, profit, at);
+        }
+    }
+
+    /**
      * After a liquidation cancelled every order of the groups at once, opening orders and their two alike: the groups
      * end, and nothing of them is placed for a position that no longer stands (plan 4.12 step 2).
      */

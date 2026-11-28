@@ -48,8 +48,8 @@ import java.util.List;
  * @param levelWarnings the non-blocking warnings of the change just made, in its response only; empty on every read
  * @param levelsEffectiveFrom the open time of the first 1-minute candle the current levels act on, after the last
  *     change; {@code null} when the levels were never changed (D-124, Q-80)
- * @param onDemoAccount whether the plan was applied with paper orders (RF-33): the position is closed and its levels
- *     changed on the trading screen
+ * @param onDemoAccount whether the plan was carried out with paper orders (RF-33): the position is held on the demo
+ *     account, and closing it or changing its levels from the plan detail acts on those orders
  */
 public record PositionResponse(
         PositionStatus status,

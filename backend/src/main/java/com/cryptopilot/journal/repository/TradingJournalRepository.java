@@ -283,12 +283,21 @@ public interface TradingJournalRepository extends Repository<TradingJournal, UUI
     @Transactional(readOnly = true)
     boolean existsByPlanId(UUID planId);
 
-    /** The Trader's OPEN Spot records from paper buys of the pair, oldest entry first: what a sale closes. */
+    /**
+     * The Trader's OPEN Spot records from paper buys of the pair, in the order a sale takes them: a sale of a plan
+     * takes that plan's record first, then the demo orders' records, then other plans'; a sale without a plan takes
+     * the demo orders' records first, then the plans'. Oldest entry first within each group (BR-35, RF-35).
+     *
+     * @param planId the plan of the sale order, or {@code null}
+     */
     @Transactional(readOnly = true)
-    @Query("select j from TradingJournal j where j.userId = :userId and j.pairId = :pairId"
-            + " and j.status = com.cryptopilot.trading.model.enums.PositionStatus.OPEN"
-            + " and j.paperOrderId is not null order by j.entryTime, j.id")
-    List<TradingJournal> findOpenPaperSpot(UUID userId, UUID pairId);
+    @Query(
+            value = "select * from trading_journal where user_id = :userId and pair_id = :pairId"
+                    + " and trade_status = 'OPEN' and paper_order_id is not null"
+                    + " order by case when plan_id = cast(:planId as uuid) then 0 when plan_id is null then 1 else 2 end,"
+                    + " entry_time, journal_id",
+            nativeQuery = true)
+    List<TradingJournal> findOpenPaperSpot(UUID userId, UUID pairId, UUID planId);
 
     /** A later fill of the same Spot buy order: the quantity grows and the entry becomes their average. */
     @Modifying(flushAutomatically = true)
@@ -314,7 +323,10 @@ public interface TradingJournalRepository extends Repository<TradingJournal, UUI
             nativeQuery = true)
     int addExit(UUID id, BigDecimal quantity, BigDecimal notional, BigDecimal realized, BigDecimal fee, Instant now);
 
-    /** Closes a Spot record sold out: its exit is the average of the sales, its fees the entry's and the sales'. */
+    /**
+     * Closes a Spot record sold out, less than one {@code step} of the pair left: its exit is the average of the sales,
+     * its fees the entry's and the sales'. A rest below the step is what no sale could take (TR-13 fee in the coin).
+     */
     @Modifying(flushAutomatically = true)
     @Query(
             value = "update trading_journal set trade_status = 'CLOSED',"
@@ -322,9 +334,10 @@ public interface TradingJournalRepository extends Repository<TradingJournal, UUI
                     + " close_reason = :reason, realized_pnl = exit_realized_pnl,"
                     + " fee_amount = coalesce(entry_fee_amount, 0) + exit_fee_amount,"
                     + " updated_at = :now, version = version + 1"
-                    + " where journal_id = :id and trade_status = 'OPEN' and exit_quantity = quantity",
+                    + " where journal_id = :id and trade_status = 'OPEN' and exit_quantity > 0"
+                    + " and quantity - exit_quantity < :step",
             nativeQuery = true)
-    int closeSoldOut(UUID id, Instant exitTime, String reason, Instant now);
+    int closeSoldOut(UUID id, BigDecimal step, Instant exitTime, String reason, Instant now);
 
     /** An OPEN Futures record follows its position: the largest quantity, the average entry and the leverage. */
     @Modifying(flushAutomatically = true)

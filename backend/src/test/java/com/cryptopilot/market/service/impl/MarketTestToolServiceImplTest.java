@@ -60,7 +60,14 @@ class MarketTestToolServiceImplTest {
                 MarketTestToolServiceImpl.load(JsonMapper.builder().build());
 
         assertThat(scenarios)
-                .containsOnlyKeys("btc_hold_60000", "btc_liq", "btc_near_liq", "eth_alert", "eth_hold_3010");
+                .containsOnlyKeys(
+                        "btc_hold_60000",
+                        "btc_liq",
+                        "btc_near_liq",
+                        "btc_tp",
+                        "eth_alert",
+                        "eth_hold_3010",
+                        "eth_spot");
         ReplayScenario liq = scenarios.get("btc_liq");
         assertThat(liq.market()).isEqualTo(MarketType.FUTURES);
         assertThat(liq.priceAt(Duration.ZERO)).isEqualByComparingTo("60000");
@@ -78,7 +85,7 @@ class MarketTestToolServiceImplTest {
         ReplayScenario eth = scenarios.get("eth_alert");
         assertThat(eth.market()).isEqualTo(MarketType.SPOT);
         assertThat(eth.priceAt(eth.length())).isLessThan(new BigDecimal("2950"));
-        assertThat(service.scenarios()).hasSize(5).first().satisfies(first -> {
+        assertThat(service.scenarios()).hasSize(7).first().satisfies(first -> {
             assertThat(first.name()).isEqualTo("btc_hold_60000");
             assertThat(first.lengthSeconds()).isZero();
             assertThat(first.firstPrice()).isEqualByComparingTo(first.lastPrice());
