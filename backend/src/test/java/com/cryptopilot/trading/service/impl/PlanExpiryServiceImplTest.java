@@ -3,8 +3,11 @@ package com.cryptopilot.trading.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -29,9 +32,12 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Limit;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 /**
  * NSF-09: due plans are expired by compare-and-set and announced; a pair under replay keeps its plans (D-79).
@@ -55,13 +61,42 @@ class PlanExpiryServiceImplTest {
     @SuppressWarnings("unchecked")
     private final ObjectProvider<PlanOrderPlacer> placerProvider = mock(ObjectProvider.class);
 
+    private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
+
     private final PlanExpiryServiceImpl expiry = new PlanExpiryServiceImpl(
-            plans, replays, market, health, events, Clock.fixed(NOW, ZoneOffset.UTC), placerProvider);
+            plans, replays, market, health, events, Clock.fixed(NOW, ZoneOffset.UTC), placerProvider, transactions);
 
     @BeforeEach
     void marketsOpen() {
         when(health.tradingOpen(any())).thenReturn(true);
         when(placerProvider.getObject()).thenReturn(placer);
+        when(transactions.getTransaction(any())).thenAnswer(call -> new SimpleTransactionStatus());
+    }
+
+    /**
+     * Each plan expires in a transaction of its own: of three due plans, the middle one's cancel fails, its transaction
+     * rolls back and the other two still expire. The paper lock is taken before each plan's row (NSF-07).
+     */
+    @Test
+    void NSF09_aFailingPlan_rollsBackAlone_andTheBatchGoesOn() {
+        TradingPlan first = plan(PAIR);
+        TradingPlan failing = plan(PAIR);
+        TradingPlan last = plan(PAIR);
+        when(plans.findExpiring(any(), any())).thenReturn(List.of(first, failing, last));
+        when(plans.expireIfActive(any(), any())).thenReturn(1);
+        UUID failingOwner = failing.getUserId();
+        UUID failingId = failing.getId();
+        doThrow(new IllegalStateException("cancel failed")).when(placer).cancel(failingOwner, failingId);
+
+        assertThat(expiry.expireDue(10)).isEqualTo(2);
+
+        verify(transactions, times(3)).getTransaction(any());
+        verify(transactions, times(2)).commit(any());
+        verify(transactions).rollback(any());
+        verify(events, times(2)).publishEvent(any(TradingPlanExpired.class));
+        InOrder lockFirst = inOrder(placer, plans);
+        lockFirst.verify(placer).lockAccount(last.getUserId());
+        lockFirst.verify(plans).expireIfActive(eq(last.getId()), any());
     }
 
     /** D-159 (I5): a due plan of a paused market waits; the replay after the pause may still fill it in time. */
@@ -125,7 +160,7 @@ class PlanExpiryServiceImplTest {
         assertThat(expiry.expireDue(10)).isZero();
 
         verifyNoInteractions(events);
-        verifyNoInteractions(placer);
+        verify(placer, never()).cancel(any(), any());
     }
 
     /** A pair whose symbol cannot be read still expires its plan; the event names no symbol. */

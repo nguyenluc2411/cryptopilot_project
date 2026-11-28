@@ -25,10 +25,16 @@ import org.springframework.transaction.annotation.Transactional;
  *       for a module whose changes need not wait for the others' (paper trading).
  * </ul>
  *
- * <p>Rule: BR-15, BR-62; D-63; TR-04.
+ * <p>Lock order: a transaction that needs several of these takes them in this order and never the reverse, or
+ * PostgreSQL aborts one side of a deadlock (40P01): the D-63 key, then the {@code paper} scope, then the plan's row,
+ * then its journal record. A paper fill holds the paper lock when it locks the plan, so a cancel, an expiry, an
+ * invalidation or a level change of a plan takes the paper lock first (NSF-07).
+ *
+ * <p>Rule: BR-15, BR-62; D-63; NSF-07; TR-04.
  *
  * <p>Reference: Kleppmann, M. (2017). <i>Designing Data-Intensive Applications</i>. O'Reilly, ch. 7 (write skew and
- * phantoms). PostgreSQL Global Development Group. <i>PostgreSQL 16 Documentation</i>, §13.3.5 "Advisory Locks".
+ * phantoms). Gray, J. &amp; Reuter, A. (1993). <i>Transaction Processing: Concepts and Techniques</i>, §7.11, lock
+ * ordering to avoid deadlock. PostgreSQL Global Development Group. <i>PostgreSQL 16 Documentation</i>, §13.3.5 "Advisory Locks".
  */
 @Component
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)

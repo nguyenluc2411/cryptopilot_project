@@ -94,6 +94,8 @@ public class PositionLevelServiceImpl implements PositionLevelService {
                     "a change of the levels needs a stop loss or a take profit", Map.of("stopLoss", "MSG01"));
         }
         userLock.lock(userId);
+        // The paper lock before the position's row is written, as a fill takes them (NSF-07).
+        orderPlacer.getObject().lockAccount(userId);
         TradingPlan plan = plans.findByIdAndUserId(planId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("TradingPlan", planId));
         health.requireTrading(plan.getMarket());

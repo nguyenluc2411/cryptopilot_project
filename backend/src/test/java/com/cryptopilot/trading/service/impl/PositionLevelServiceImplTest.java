@@ -197,7 +197,7 @@ class PositionLevelServiceImplTest {
         service.changeLevels(USER, plan.getId(), request("95.001", "110"));
 
         verify(journal, never()).changeSimulatedLevels(any());
-        verifyNoInteractions(placer);
+        verify(placer, never()).replaceLevels(any(), any(), any(), any());
     }
 
     @Test
@@ -245,7 +245,7 @@ class PositionLevelServiceImplTest {
         assertThatThrownBy(() -> service.changeLevels(USER, plan.getId(), request("97", null)))
                 .isInstanceOfSatisfying(BusinessException.class, refused -> assertThat(refused.errorCode())
                         .isEqualTo(ErrorCode.TRADING_PLAN_STATUS_TRANSITION_INVALID));
-        verifyNoInteractions(placer);
+        verify(placer, never()).replaceLevels(any(), any(), any(), any());
     }
 
     @Test

@@ -1,7 +1,9 @@
 package com.cryptopilot.trading.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -91,7 +93,7 @@ class MatchingServiceImplTest {
                         new Invalidation(stop(Direction.LONG), InvalidationReason.TAKE_PROFIT_REACHED, AT)))
                 .isFalse();
         verifyNoInteractions(events);
-        verifyNoInteractions(placer);
+        verify(placer, never()).cancel(any(), any());
     }
 
     @Test

@@ -57,6 +57,8 @@ public class MatchingServiceImpl implements MatchingService {
     @Override
     @Transactional
     public boolean invalidate(Invalidation invalidation) {
+        // The paper lock before the plan row, as a fill takes them (NSF-07).
+        orderPlacer.getObject().lockAccount(invalidation.entry().userId());
         boolean invalidated = plans.invalidateIfActive(
                         invalidation.planId(), invalidation.invalidatedAt(), invalidation.reason(), clock.instant())
                 == 1;

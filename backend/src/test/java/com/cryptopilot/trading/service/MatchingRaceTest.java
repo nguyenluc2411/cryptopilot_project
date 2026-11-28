@@ -7,6 +7,7 @@ import com.cryptopilot.common.exception.ErrorCode;
 import com.cryptopilot.market.model.enums.MarketType;
 import com.cryptopilot.support.PlanNotifications;
 import com.cryptopilot.support.TestcontainersConfig;
+import com.cryptopilot.trading.PlanOrderPlacer;
 import com.cryptopilot.trading.TradingPlanApi;
 import com.cryptopilot.trading.calculator.warning.PlanFixture;
 import com.cryptopilot.trading.entity.TradingPlan;
@@ -78,6 +79,9 @@ class MatchingRaceTest {
 
     @Autowired
     private TradingPlanApi planApi;
+
+    @Autowired
+    private PlanOrderPlacer placer;
 
     @Autowired
     private TradingPlanRepository plans;
@@ -310,6 +314,67 @@ class MatchingRaceTest {
             assertThat(refused).as("the fill lost to the cancel").isNull();
             assertThat(after.getStatus()).isEqualTo(PlanStatus.CANCELLED);
             assertThat(after.getExecutedAt()).isNull();
+        }
+    }
+
+    /**
+     * NSF-07 with the locks a paper fill really holds: the fill takes the Trader's paper lock and then the plan's row,
+     * while the cancel starts at once. Both take them in that order, so neither waits on the other in a cycle: no
+     * deadlock (40P01) in any run, exactly one wins, and a losing cancel is MSG43.
+     *
+     * <p>Reference: Gray, J. &amp; Reuter, A. (1993). <i>Transaction Processing: Concepts and Techniques</i>, §7.11.
+     */
+    @RepeatedTest(30)
+    void NSF07_aCancelAndAPaperFillHoldingThePaperLock_neverDeadlock_andTheLosingCancelIsMsg43() throws Exception {
+        UUID id = activePlan(LIMIT);
+        CyclicBarrier together = new CyclicBarrier(2);
+        Callable<Boolean> fill = () -> {
+            together.await();
+            return inTransaction(() -> {
+                placer.lockAccount(SEEDED_ACCOUNT);
+                pause(Duration.ofMillis(40));
+                return planApi.entryFilled(id, UUID.randomUUID(), true, new BigDecimal("100"), true, FILLED_AT);
+            });
+        };
+        Callable<RuntimeException> cancel = () -> {
+            together.await();
+            pause(Duration.ofMillis(10));
+            try {
+                tradingPlans.cancel(SEEDED_ACCOUNT, id);
+                return null;
+            } catch (RuntimeException lost) {
+                return lost;
+            }
+        };
+
+        boolean filled;
+        RuntimeException refused;
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<Boolean> filling = pool.submit(fill);
+            Future<RuntimeException> cancelling = pool.submit(cancel);
+            filled = filling.get();
+            refused = cancelling.get();
+        }
+
+        TradingPlan after = plan(id);
+        if (filled) {
+            assertThat(refused)
+                    .as("the cancel lost to the fill, as MSG43 and not a deadlock")
+                    .isInstanceOf(IllegalPlanStateException.class);
+            assertThat(((IllegalPlanStateException) refused).errorCode().messageCode())
+                    .isEqualTo("MSG43");
+            assertThat(after.getStatus()).isEqualTo(PlanStatus.EXECUTED);
+        } else {
+            assertThat(refused).as("the fill lost to the cancel").isNull();
+            assertThat(after.getStatus()).isEqualTo(PlanStatus.CANCELLED);
+        }
+    }
+
+    private static void pause(Duration duration) {
+        try {
+            Thread.sleep(duration);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
