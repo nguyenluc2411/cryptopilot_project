@@ -84,7 +84,6 @@ class OpenApiDocsTest {
             "/api/v1/plans/{id}/position-levels",
             "/api/v1/paper/account",
             "/api/v1/paper/wallets/{wallet}",
-            "/api/v1/paper/wallets/{wallet}/reset",
             "/api/v1/paper/resets",
             "/api/v1/paper/transfers",
             "/api/v1/paper/ledger",

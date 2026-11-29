@@ -892,6 +892,7 @@ wallet_reset,reset_id,uuid,,,NO
 wallet_reset,updated_at,timestamp with time zone,,,NO
 wallet_reset,user_id,uuid,,,NO
 wallet_reset,version,bigint,64,0,NO
-wallet_reset,wallet_type,character varying,,,NO
-wallet_reset,worth_after_amount,numeric,28,8,NO
-wallet_reset,worth_before_amount,numeric,28,8,NO
+wallet_reset,worth_after_futures_amount,numeric,28,8,NO
+wallet_reset,worth_after_spot_amount,numeric,28,8,NO
+wallet_reset,worth_before_futures_amount,numeric,28,8,NO
+wallet_reset,worth_before_spot_amount,numeric,28,8,NO

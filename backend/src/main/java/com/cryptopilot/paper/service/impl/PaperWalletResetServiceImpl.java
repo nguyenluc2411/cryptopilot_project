@@ -40,6 +40,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -54,28 +55,33 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Resets a demo wallet to its opening grant under the Trader's paper lock, in one transaction.
+ * Resets both demo wallets to their opening grants under the Trader's paper lock, in one transaction, counted once.
  *
  * <ol>
+ *   <li>Both markets must be trading (D-159): the reset values the wallets and the Spot grant's cost at their prices.
  *   <li>The tier must allow resets ({@code cryptopilot.paper.reset.per-period}) and the paid period must have one
  *       left: the period begins with the last payment for a subscription, so a renewal or an upgrade starts a fresh
  *       count.
- *   <li>The wallet must hold no working order (as Binance asks for pending orders to be cancelled first), and the
- *       Futures wallet no open position, whose margin and liquidation price stand on the wallet.
- *   <li>Each coin moves to its grant, a coin outside the grant to zero, through RESET ledger rows that point at the
- *       reset; the coins of the Spot grant start their cost again at their price now, as at the opening (TR-13).
- *   <li>A Spot reset closes the journal's OPEN Spot records of paper buys at each pair's last price (MANUAL), so a
- *       later sale of the grant's coin never closes them (RF-35).
- *   <li>The reset is stored with the wallet's worth before and after, which the PnL of the day leaves out (TR-28).
+ *   <li>Neither wallet may hold a working order (as Binance asks for pending orders to be cancelled first), nor the
+ *       Futures wallet an open position, whose margin and liquidation price stand on the wallet. All of it is checked
+ *       before anything changes, so a refusal leaves both wallets as they were.
+ *   <li>Each coin of each wallet moves to its grant, a coin outside the grant to zero, through RESET ledger rows that
+ *       point at the reset; the coins of the Spot grant start their cost again at their price now, as at the opening
+ *       (TR-13).
+ *   <li>The journal's OPEN Spot records of paper buys close at each pair's last price (MANUAL), so a later sale of
+ *       the grant's coin never closes them (RF-35).
+ *   <li>The reset is stored once with each wallet's worth before and after, which the PnL of the day leaves out
+ *       (TR-28). When both wallets already hold their grants nothing is stored and nothing is counted.
  * </ol>
  *
- * <p>Rule: D-86, Q-T5 revised 2026-11-28; TR-13; TR-28.
+ * <p>Rule: D-86, Q-T5 revised 2026-11-29; TR-13; TR-28.
  */
 @Service
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 class PaperWalletResetServiceImpl implements PaperWalletResetService {
 
     private static final Logger log = LoggerFactory.getLogger(PaperWalletResetServiceImpl.class);
+    private static final List<WalletType> WALLETS = List.of(WalletType.SPOT, WalletType.FUTURES);
 
     private final PaperAccountRepository accounts;
     private final PaperBalanceRepository balances;
@@ -97,10 +103,11 @@ class PaperWalletResetServiceImpl implements PaperWalletResetService {
 
     @Override
     @Transactional
-    public WalletResetResponse reset(UUID userId, WalletType wallet) {
+    public WalletResetResponse reset(UUID userId) {
         lock.lock(PaperAccountServiceImpl.LOCK_SCOPE, userId);
-        // D-159: the reset values the wallet and the Spot grant's cost at the market's prices.
-        health.requireTrading(wallet == WalletType.SPOT ? MarketType.SPOT : MarketType.FUTURES);
+        // D-159: the reset values both wallets and the Spot grant's cost at the market's prices.
+        health.requireTrading(MarketType.SPOT);
+        health.requireTrading(MarketType.FUTURES);
         PaperAccount account =
                 accounts.findByUserId(userId).orElseThrow(() -> new ResourceNotFoundException("PaperAccount", userId));
         Quota quota = quotaOf(userId);
@@ -119,40 +126,35 @@ class PaperWalletResetServiceImpl implements PaperWalletResetService {
                     String.valueOf(quota.used()),
                     quota.tier().name());
         }
-        requireNothingWorking(userId, wallet);
+        // Every refusal comes before the first change, so a refused reset leaves both wallets as they were.
+        WALLETS.forEach(wallet -> requireNothingWorking(userId, wallet));
 
-        Map<String, BigDecimal> grant = wallet == WalletType.SPOT ? grants.spotGrant() : grants.futuresGrant();
-        Map<UUID, CoinListing> coins = coinsOf(userId, wallet, grant.keySet());
-        Map<UUID, BigDecimal> targets = new LinkedHashMap<>();
-        coins.values().forEach(coin -> targets.put(coin.coinId(), grant.getOrDefault(coin.symbol(), BigDecimal.ZERO)));
-        Map<UUID, PaperBalance> held = balances.findByUserIdAndWalletType(userId, wallet).stream()
-                .collect(Collectors.toMap(PaperBalance::getCoinId, Function.identity()));
-        boolean changes = targets.entrySet().stream()
-                .anyMatch(target -> totalOf(held.get(target.getKey())).compareTo(target.getValue()) != 0);
-        if (!changes) {
-            return new WalletResetResponse(accountService.wallet(userId, wallet), quota.response());
+        Map<WalletType, Plan> plans = new LinkedHashMap<>();
+        WALLETS.forEach(wallet -> plans.put(wallet, planOf(userId, wallet)));
+        if (plans.values().stream().noneMatch(Plan::changes)) {
+            return response(userId, quota);
         }
 
         Instant now = clock.instant();
-        if (wallet == WalletType.SPOT) {
-            // The coin the records stand on goes back to the grant: they close now, not at a later sale (F3).
-            journal.closeSpotOnReset(userId, exitPrices(journal.openSpotPairs(userId)), now);
-        }
+        // The coin the records stand on goes back to the grant: they close now, not at a later sale (F3).
+        journal.closeSpotOnReset(userId, exitPrices(journal.openSpotPairs(userId)), now);
+        PaperEquity.Worth before = equity.worth(userId);
         PaperWalletReset reset =
-                resets.save(PaperWalletReset.of(userId, wallet, quota.periodStart(), now, worthOf(userId, wallet)));
+                resets.save(PaperWalletReset.of(userId, quota.periodStart(), now, before.spot(), before.futures()));
         Ref ref = Ref.to(LedgerRefType.RESET, reset.getId());
-        targets.forEach((coinId, target) -> moveTo(account, wallet, coins.get(coinId), held.get(coinId), target, ref));
+        plans.forEach((wallet, plan) -> plan.targets()
+                .forEach((coinId, target) -> moveTo(
+                        account, wallet, plan.coins().get(coinId), plan.held().get(coinId), target, ref)));
         resets.flush();
-        reset.worthAfter(worthOf(userId, wallet));
+        PaperEquity.Worth after = equity.worth(userId);
+        reset.worthAfter(after.spot(), after.futures());
         log.info(
-                "Demo {} wallet of user {} reset to its grant ({} of {} resets of the period since {})",
-                wallet,
+                "Demo wallets of user {} reset to their grants ({} of {} resets of the period since {})",
                 userId,
                 quota.used() + 1,
                 quota.allowed(),
                 quota.periodStart());
-        return new WalletResetResponse(
-                accountService.wallet(userId, wallet), quotaOf(userId).response());
+        return response(userId, quotaOf(userId));
     }
 
     @Override
@@ -182,9 +184,28 @@ class PaperWalletResetServiceImpl implements PaperWalletResetService {
                 throw new BusinessException(
                         ErrorCode.PAPER_RESET_OPEN_POSITIONS,
                         "the Futures wallet has " + open + " open position(s): close them first",
+                        wallet.name(),
                         String.valueOf(open));
             }
         }
+    }
+
+    /** What the reset sets {@code wallet} to: each coin it touches, its balance now and its grant. */
+    private Plan planOf(UUID userId, WalletType wallet) {
+        Map<String, BigDecimal> grant = wallet == WalletType.SPOT ? grants.spotGrant() : grants.futuresGrant();
+        Map<UUID, CoinListing> coins = coinsOf(userId, wallet, grant.keySet());
+        Map<UUID, BigDecimal> targets = new LinkedHashMap<>();
+        coins.values().forEach(coin -> targets.put(coin.coinId(), grant.getOrDefault(coin.symbol(), BigDecimal.ZERO)));
+        Map<UUID, PaperBalance> held = balances.findByUserIdAndWalletType(userId, wallet).stream()
+                .collect(Collectors.toMap(PaperBalance::getCoinId, Function.identity()));
+        return new Plan(coins, targets, held);
+    }
+
+    private WalletResetResponse response(UUID userId, Quota quota) {
+        return new WalletResetResponse(
+                accountService.wallet(userId, WalletType.SPOT),
+                accountService.wallet(userId, WalletType.FUTURES),
+                quota.response());
     }
 
     /**
@@ -259,11 +280,6 @@ class PaperWalletResetServiceImpl implements PaperWalletResetService {
         return prices;
     }
 
-    private BigDecimal worthOf(UUID userId, WalletType wallet) {
-        PaperEquity.Worth worth = equity.worth(userId);
-        return wallet == WalletType.SPOT ? worth.spot() : worth.futures();
-    }
-
     private static BigDecimal totalOf(PaperBalance balance) {
         return balance == null ? BigDecimal.ZERO : balance.total();
     }
@@ -282,6 +298,15 @@ class PaperWalletResetServiceImpl implements PaperWalletResetService {
                 .filter(tier -> limits.allowed(tier) > 0)
                 .findFirst()
                 .orElse(PlanTier.PRO);
+    }
+
+    /** One wallet's coins, their target amounts and the balances they hold now. */
+    private record Plan(Map<UUID, CoinListing> coins, Map<UUID, BigDecimal> targets, Map<UUID, PaperBalance> held) {
+
+        boolean changes() {
+            return targets.entrySet().stream()
+                    .anyMatch(target -> totalOf(held.get(target.getKey())).compareTo(target.getValue()) != 0);
+        }
     }
 
     /** The resets of the current paid period. */

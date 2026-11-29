@@ -86,21 +86,26 @@ public class PaperAccountController {
     }
 
     @Operation(
-            summary = "Reset one wallet to its opening grant (D-86, Q-T5 revised); PRO 5 and PREMIUM 10 times per paid"
-                    + " period")
-    @ApiResponse(responseCode = "200", description = "The wallet as it is now and the resets left in the period")
-    @ApiResponse(responseCode = "400", description = "MSG01: the wallet is not SPOT or FUTURES")
+            summary = "Reset both wallets, Spot and Futures, to their opening grants in one go (D-86, Q-T5 revised);"
+                    + " PRO 5 and PREMIUM 10 times per paid period, one reset counted once")
+    @ApiResponse(
+            responseCode = "200",
+            description = "Both wallets as they are now and the resets left in the period; when both already held"
+                    + " their grants nothing changed and nothing was counted")
     @ApiResponse(responseCode = "401", description = "MSG44: no valid session")
     @ApiResponse(responseCode = "403", description = "MSG29: the tier has no reset (FREE)")
     @ApiResponse(responseCode = "404", description = "MSG41: the account is not opened yet")
     @ApiResponse(
             responseCode = "409",
-            description = "PAPER_RESET_OPEN_ORDERS or PAPER_RESET_OPEN_POSITIONS (MSG43): cancel the working orders or"
-                    + " close the Futures positions first; PAPER_RESET_LIMIT_REACHED (MSG27): the period's resets are"
-                    + " used")
-    @PostMapping("/wallets/{wallet}/reset")
-    public WalletResetResponse reset(@AuthenticationPrincipal Jwt caller, @PathVariable WalletType wallet) {
-        return resets.reset(callerOf(caller), wallet);
+            description = "PAPER_RESET_OPEN_ORDERS or PAPER_RESET_OPEN_POSITIONS (MSG43, the first argument names the"
+                    + " wallet): cancel the working orders of either wallet or close the Futures positions first, and"
+                    + " neither wallet changes; PAPER_RESET_LIMIT_REACHED (MSG27): the period's resets are used")
+    @ApiResponse(
+            responseCode = "503",
+            description = "TRADING_PAUSED (MSG63): Spot or Futures trading is paused (D-159)")
+    @PostMapping("/resets")
+    public WalletResetResponse reset(@AuthenticationPrincipal Jwt caller) {
+        return resets.reset(callerOf(caller));
     }
 
     @Operation(summary = "The caller's demo wallet resets in the current paid period")

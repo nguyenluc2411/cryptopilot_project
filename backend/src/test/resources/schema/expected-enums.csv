@@ -53,7 +53,6 @@ order_fill,side,ck_order_fill_side,BUY|SELL
 wallet_ledger_entry,entry_type,ck_wallet_ledger_entry_entry_type,INITIAL_GRANT|TRADE|FEE|REALIZED_PNL|FUNDING_FEE|TRANSFER|LIQUIDATION_FEE|INSURANCE_COVER|RESET
 wallet_ledger_entry,ref_type,ck_wallet_ledger_entry_ref_type,ORDER|FILL|TRANSFER|USER|POSITION|FUNDING|RESET
 wallet_ledger_entry,wallet_type,ck_wallet_ledger_entry_wallet_type,SPOT|FUTURES
-wallet_reset,wallet_type,ck_wallet_reset_wallet_type,SPOT|FUTURES
 order_matching_watermark,market_type,ck_order_matching_watermark_market_type,SPOT|FUTURES
 trade_order,market_type,ck_trade_order_market_type,SPOT|FUTURES
 trade_order,order_status,ck_trade_order_order_status,NEW|PENDING_NEW|PARTIALLY_FILLED|FILLED|CANCELED|EXPIRED|REJECTED

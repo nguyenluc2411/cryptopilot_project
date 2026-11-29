@@ -15,6 +15,7 @@ import com.cryptopilot.market.model.enums.MarketType;
 import com.cryptopilot.market.service.PriceCacheService;
 import com.cryptopilot.paper.model.enums.WalletType;
 import com.cryptopilot.paper.repository.PaperPnlQueries;
+import com.cryptopilot.paper.repository.PaperWalletResetRepository;
 import com.cryptopilot.support.InAppNotifications;
 import com.cryptopilot.support.PlanTraders;
 import com.cryptopilot.support.TestcontainersConfig;
@@ -51,10 +52,10 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /**
- * A demo wallet reset to its opening grant (D-86, Q-T5 revised 2026-11-28), as Binance Demo Trading resets the Spot
- * and the Futures account each on its own: PRO 5 and PREMIUM 10 times per paid period, FREE never; refused while the
- * wallet has a working order or the Futures wallet an open position; nothing deleted; what it brought in left out of
- * the PnL.
+ * Both demo wallets reset to their opening grants in one go (D-86, Q-T5 revised 2026-11-29): PRO 5 and PREMIUM 10
+ * times per paid period, each reset counted once, FREE never; refused before any change while either wallet has a
+ * working order or the Futures wallet an open position; nothing deleted; what it brought into each wallet left out of
+ * that wallet's PnL.
  *
  * <p>The demo account opens with 10,000 USDT, 0.1 BTC, 1 ETH and 10 BNB on Spot and 5,000 USDT on Futures.
  */
@@ -64,6 +65,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 class PaperWalletResetApiTest {
 
     private static final String PLANS = "/api/v1/plans";
+    private static final String RESETS = "/api/v1/paper/resets";
     private static final List<String> GRANTED = List.of("USDT", "BTC", "ETH", "BNB");
     private static final AtomicLong TICKS = new AtomicLong();
 
@@ -84,6 +86,9 @@ class PaperWalletResetApiTest {
 
     @Autowired
     private PaperPnlQueries pnl;
+
+    @Autowired
+    private PaperWalletResetRepository resets;
 
     private final List<UUID> traders = new ArrayList<>();
     private final List<String> preStoredCoins = new ArrayList<>();
@@ -169,30 +174,31 @@ class PaperWalletResetApiTest {
         UUID trader = traderWithAccount(PlanTier.FREE);
         transfer(trader, "SPOT", "100");
 
-        as(trader, post("/api/v1/paper/wallets/SPOT/reset"))
+        as(trader, post(RESETS))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("PLAN_FEATURE_NOT_INCLUDED"))
                 .andExpect(jsonPath("$.messageArgs[0]").value("PRO"));
 
         assertThat(balance(trader, "SPOT", "USDT")).isEqualByComparingTo("9900");
-        as(trader, get("/api/v1/paper/resets"))
+        as(trader, get(RESETS))
                 .andExpect(jsonPath("$.tier").value("FREE"))
                 .andExpect(jsonPath("$.allowed").value(0))
                 .andExpect(jsonPath("$.remaining").value(0));
     }
 
     /**
-     * PRO resets the Spot wallet: every coin is back at its grant through RESET rows, the Futures wallet and the
-     * transfer stay as they were, and one of the five resets of the period is used.
+     * PRO resets both wallets in one go: every coin of each is back at its grant through RESET rows that point at one
+     * reset, the transfer stays in the history, and one of the five resets of the period is used.
      */
     @Test
-    void Q_T5_aProTrader_resetsTheSpotWallet_only() throws Exception {
+    void Q_T5_aProTrader_resetsBothWallets_countedOnce() throws Exception {
         UUID trader = traderWithAccount(PlanTier.PRO);
         transfer(trader, "SPOT", "1000");
 
-        as(trader, post("/api/v1/paper/wallets/SPOT/reset"))
+        as(trader, post(RESETS))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.wallet.wallet").value("SPOT"))
+                .andExpect(jsonPath("$.spot.wallet").value("SPOT"))
+                .andExpect(jsonPath("$.futures.wallet").value("FUTURES"))
                 .andExpect(jsonPath("$.quota.tier").value("PRO"))
                 .andExpect(jsonPath("$.quota.allowed").value(5))
                 .andExpect(jsonPath("$.quota.used").value(1))
@@ -200,36 +206,45 @@ class PaperWalletResetApiTest {
 
         assertThat(balance(trader, "SPOT", "USDT")).isEqualByComparingTo("10000");
         assertThat(balance(trader, "SPOT", "BTC")).isEqualByComparingTo("0.1");
-        assertThat(balance(trader, "FUTURES", "USDT")).as("the other wallet").isEqualByComparingTo("6000");
+        assertThat(balance(trader, "FUTURES", "USDT")).isEqualByComparingTo("5000");
         assertThat(ledgerSum(trader, "SPOT", "USDT")).isEqualByComparingTo("10000");
+        assertThat(ledgerSum(trader, "FUTURES", "USDT")).isEqualByComparingTo("5000");
+        assertThat(count("select count(*) from wallet_reset where user_id = ?", trader))
+                .isEqualTo(1);
         assertThat(count(
                         "select count(*) from wallet_ledger_entry where user_id = ? and entry_type = 'TRANSFER'",
                         trader))
                 .as("the history stays")
                 .isEqualTo(2);
         assertThat(count(
-                        "select count(*) from wallet_ledger_entry where user_id = ? and entry_type = 'RESET'"
-                                + " and ref_type = 'RESET'",
+                        "select count(distinct e.wallet_type) from wallet_ledger_entry e join wallet_reset r"
+                                + " on r.reset_id = e.ref_id where e.user_id = ? and e.entry_type = 'RESET'"
+                                + " and e.ref_type = 'RESET'",
                         trader))
-                .isEqualTo(1);
+                .as("one reset row for both wallets")
+                .isEqualTo(2);
     }
 
-    /** A working order blocks the reset of its wallet, as Binance asks for pending orders to be cancelled first. */
+    /**
+     * A working order of the Spot wallet alone blocks the whole reset, as Binance asks for pending orders to be
+     * cancelled first: the Futures wallet, which has none, does not change either.
+     */
     @Test
-    void Q_T5_aWorkingOrder_blocksTheReset() throws Exception {
+    void Q_T5_aWorkingSpotOrder_blocksTheReset_ofBothWallets() throws Exception {
         UUID trader = traderWithAccount(PlanTier.PRO);
+        transfer(trader, "SPOT", "1000");
         spotLast("105");
         as(trader, post(PLANS), spotLimitPlan()).andExpect(status().isCreated());
-        BigDecimal before = balance(trader, "SPOT", "USDT");
+        BigDecimal spotBefore = balance(trader, "SPOT", "USDT");
 
-        as(trader, post("/api/v1/paper/wallets/SPOT/reset"))
+        as(trader, post(RESETS))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("PAPER_RESET_OPEN_ORDERS"))
                 .andExpect(jsonPath("$.messageArgs[0]").value("SPOT"));
 
-        assertThat(balance(trader, "SPOT", "USDT")).isEqualByComparingTo(before);
-        assertThat(count("select count(*) from wallet_reset where user_id = ?", trader))
-                .isZero();
+        assertThat(balance(trader, "SPOT", "USDT")).isEqualByComparingTo(spotBefore);
+        assertThat(balance(trader, "FUTURES", "USDT")).as("no partial reset").isEqualByComparingTo("6000");
+        assertNothingReset(trader);
     }
 
     /**
@@ -237,7 +252,7 @@ class PaperWalletResetApiTest {
      * with the reset at the last price, MANUAL; a later sale finds no record of it to take.
      */
     @Test
-    void F3_aSpotReset_closesTheOpenSpotRecords() throws Exception {
+    void F3_aReset_closesTheOpenSpotRecords() throws Exception {
         UUID trader = traderWithAccount(PlanTier.PRO);
         spotLast("100");
         as(
@@ -248,7 +263,7 @@ class PaperWalletResetApiTest {
                 .andExpect(status().is2xxSuccessful());
         spotLast("104");
 
-        as(trader, post("/api/v1/paper/wallets/SPOT/reset")).andExpect(status().isOk());
+        as(trader, post(RESETS)).andExpect(status().isOk());
 
         Map<String, Object> record = sql.sql("""
                         select trade_status, close_reason, exit_price, exit_quantity, quantity from trading_journal
@@ -261,10 +276,14 @@ class PaperWalletResetApiTest {
                 .isZero();
     }
 
-    /** An open Futures position blocks the reset of the Futures wallet, whose margin it stands on. */
+    /**
+     * An open Futures position alone blocks the whole reset, as its margin stands on the Futures wallet: the Spot
+     * wallet, away from its grant, does not change either.
+     */
     @Test
-    void Q_T5_anOpenFuturesPosition_blocksTheFuturesReset() throws Exception {
+    void Q_T5_anOpenFuturesPosition_blocksTheReset_ofBothWallets() throws Exception {
         UUID trader = traderWithAccount(PlanTier.PREMIUM);
+        transfer(trader, "SPOT", "100");
         futuresLast("100");
         as(trader, post(PLANS), futuresMarketPlan()).andExpect(status().isCreated());
         // Its take profit and stop loss are working orders too; with them cancelled the position alone still blocks.
@@ -272,10 +291,17 @@ class PaperWalletResetApiTest {
                         "update trade_order set order_status = 'CANCELED', closed_at = now() where user_id = ? and order_status in ('NEW', 'PENDING_NEW')")
                 .param(trader)
                 .update();
+        BigDecimal futuresBefore = balance(trader, "FUTURES", "USDT");
 
-        as(trader, post("/api/v1/paper/wallets/FUTURES/reset"))
+        as(trader, post(RESETS))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("PAPER_RESET_OPEN_POSITIONS"));
+                .andExpect(jsonPath("$.code").value("PAPER_RESET_OPEN_POSITIONS"))
+                .andExpect(jsonPath("$.messageArgs[0]").value("FUTURES"))
+                .andExpect(jsonPath("$.messageArgs[1]").value("1"));
+
+        assertThat(balance(trader, "SPOT", "USDT")).as("no partial reset").isEqualByComparingTo("9900");
+        assertThat(balance(trader, "FUTURES", "USDT")).isEqualByComparingTo(futuresBefore);
+        assertNothingReset(trader);
     }
 
     /** PRO's five resets are used up: the sixth is MSG27 with the limit, the count and the tier. */
@@ -284,11 +310,11 @@ class PaperWalletResetApiTest {
         UUID trader = traderWithAccount(PlanTier.PRO);
         for (int i = 0; i < 5; i++) {
             transfer(trader, "SPOT", "10");
-            as(trader, post("/api/v1/paper/wallets/SPOT/reset")).andExpect(status().isOk());
+            as(trader, post(RESETS)).andExpect(status().isOk());
         }
         transfer(trader, "SPOT", "10");
 
-        as(trader, post("/api/v1/paper/wallets/SPOT/reset"))
+        as(trader, post(RESETS))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("PAPER_RESET_LIMIT_REACHED"))
                 .andExpect(jsonPath("$.messageCode").value("MSG27"))
@@ -296,19 +322,19 @@ class PaperWalletResetApiTest {
                 .andExpect(jsonPath("$.messageArgs[1]").value("5"))
                 .andExpect(jsonPath("$.messageArgs[2]").value("PRO"));
         assertThat(balance(trader, "SPOT", "USDT")).isEqualByComparingTo("9990");
+        assertThat(balance(trader, "FUTURES", "USDT")).isEqualByComparingTo("5010");
     }
 
-    /** A wallet that holds exactly its grant is left as it is, and the reset is not counted. */
+    /** Wallets that both hold exactly their grants are left as they are, and the reset is not counted. */
     @Test
-    void Q_T5_aWalletAtItsGrant_isNotCounted() throws Exception {
+    void Q_T5_walletsAtTheirGrants_areNotCounted() throws Exception {
         UUID trader = traderWithAccount(PlanTier.PRO);
 
-        as(trader, post("/api/v1/paper/wallets/FUTURES/reset"))
+        as(trader, post(RESETS))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.quota.used").value(0));
 
-        assertThat(count("select count(*) from wallet_reset where user_id = ?", trader))
-                .isZero();
+        assertNothingReset(trader);
     }
 
     /** A payment (a renewal or an upgrade) begins a new paid period: its resets count from zero again. */
@@ -316,42 +342,55 @@ class PaperWalletResetApiTest {
     void Q_T5_aRenewal_startsTheCountAgain() throws Exception {
         UUID trader = traderWithAccount(PlanTier.PRO);
         transfer(trader, "SPOT", "10");
-        as(trader, post("/api/v1/paper/wallets/SPOT/reset"))
-                .andExpect(jsonPath("$.quota.used").value(1));
+        as(trader, post(RESETS)).andExpect(jsonPath("$.quota.used").value(1));
 
         renewNow(trader);
 
-        as(trader, get("/api/v1/paper/resets"))
+        as(trader, get(RESETS))
                 .andExpect(jsonPath("$.used").value(0))
                 .andExpect(jsonPath("$.remaining").value(5));
     }
 
     /**
-     * TR-28: what a reset brought in is no gain or loss. 1,000 moved into Futures and the Futures wallet reset from
-     * 6,000 to 5,000 the same day: the day's flows into Futures add up to nothing.
+     * TR-28: what a reset brought in is no gain or loss, wallet by wallet. 1,000 moved from Spot into Futures and the
+     * reset set Spot from 9,000 back to 10,000 and Futures from 6,000 back to 5,000 the same day: each wallet's flows
+     * of the day add up to nothing, and the reset is stored with each wallet's own difference.
      */
     @Test
-    void TR28_whatAResetBroughtIn_isLeftOutOfThePnl() throws Exception {
+    void TR28_whatAResetBroughtIntoEachWallet_isLeftOutOfItsPnl() throws Exception {
         UUID trader = traderWithAccount(PlanTier.PRO);
         transfer(trader, "SPOT", "1000");
 
-        as(trader, post("/api/v1/paper/wallets/FUTURES/reset")).andExpect(status().isOk());
+        as(trader, post(RESETS)).andExpect(status().isOk());
 
-        assertThat(sql.sql("select worth_before_amount - worth_after_amount from wallet_reset where user_id = ?")
-                        .param(trader)
-                        .query(BigDecimal.class)
-                        .single())
-                .isEqualByComparingTo("1000");
+        Map<String, Object> reset = sql.sql("""
+                        select worth_after_spot_amount - worth_before_spot_amount as spot,
+                               worth_after_futures_amount - worth_before_futures_amount as futures
+                          from wallet_reset where user_id = ?""").param(trader).query().singleRow();
+        assertThat((BigDecimal) reset.get("spot")).isEqualByComparingTo("1000");
+        assertThat((BigDecimal) reset.get("futures")).isEqualByComparingTo("-1000");
         as(trader, get("/api/v1/paper/futures/income").param("incomeType", "RESET"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].incomeType").value("RESET"))
                 .andExpect(jsonPath("$[0].income").value(org.hamcrest.Matchers.startsWith("-1000")));
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        assertThat(pnl.transfersIn(trader, WalletType.SPOT, today).getOrDefault(today, BigDecimal.ZERO))
+                .isEqualByComparingTo("0");
         assertThat(pnl.transfersIn(trader, WalletType.FUTURES, today).getOrDefault(today, BigDecimal.ZERO))
                 .isEqualByComparingTo("0");
+        assertThat(resets.broughtInSince(trader, today.atStartOfDay().toInstant(ZoneOffset.UTC)))
+                .as("the account's PnL leaves out both wallets' differences together")
+                .isEqualByComparingTo(((BigDecimal) reset.get("spot")).add((BigDecimal) reset.get("futures")));
     }
 
     // ------------------------------------------------------------------------------------------
+
+    private void assertNothingReset(UUID trader) {
+        assertThat(count("select count(*) from wallet_reset where user_id = ?", trader))
+                .isZero();
+        assertThat(count("select count(*) from wallet_ledger_entry where user_id = ? and entry_type = 'RESET'", trader))
+                .isZero();
+    }
 
     private void transfer(UUID trader, String from, String amount) throws Exception {
         as(

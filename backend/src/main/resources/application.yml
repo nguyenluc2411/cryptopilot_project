@@ -543,7 +543,7 @@ cryptopilot:
       position-warning-cooldown: 30m
       position-warning-interval: 1m
     account:
-      # TR-04, Q-T5: the virtual funds a paper account is opened with, granted once (reset below sets a wallet
+      # TR-04, Q-T5: the virtual funds a paper account is opened with, granted once (reset below sets both wallets
       # back to it). Keys in lower case, the form an environment variable binds to, so
       # CRYPTOPILOT_PAPER_ACCOUNT_SPOTGRANT_USDT replaces usdt here instead of adding a second key. At most 8
       # decimals; the Futures wallet holds USDT only (USDⓈ-M).
@@ -554,8 +554,9 @@ cryptopilot:
         bnb: 10
       futures-grant:
         usdt: 5000
-    # D-86, Q-T5 revised 2026-11-28: how many times a Trader may reset a demo wallet to its grant per paid period (from
-    # the last payment for a subscription); a tier left out (FREE) may not reset.
+    # D-86, Q-T5 revised 2026-11-29: how many times a Trader may reset both demo wallets to their grants per paid
+    # period (from the last payment for a subscription), one reset of both counted once; a tier left out (FREE) may
+    # not reset.
     reset:
       per-period:
         pro: 5
