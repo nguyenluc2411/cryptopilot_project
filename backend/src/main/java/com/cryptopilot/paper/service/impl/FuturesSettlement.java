@@ -233,6 +233,9 @@ class FuturesSettlement {
         }
         BigDecimal opened = effect.openedQuantity();
         boolean funded = true;
+        // What the opening part pays is the position's commission after it less before (RF-35, entry fee).
+        BigDecimal commissionBefore =
+                position == null || effect.reverses() ? BigDecimal.ZERO : position.getCommissionAmount();
         if (opened.signum() > 0) {
             funded = open(
                     account,
@@ -255,15 +258,17 @@ class FuturesSettlement {
             end(account, order, MARGIN_INSUFFICIENT, at);
         }
         if (closed.signum() > 0) {
-            positionFilled(order, position, price, liquidity, false, at);
+            positionFilled(order, position, price, liquidity, false, null, at);
         }
         if (opened.signum() > 0 && funded) {
+            FuturesPosition grown = margins.openPosition(userId, order.getPairId(), order.getPositionSide());
             positionFilled(
                     order,
-                    margins.openPosition(userId, order.getPairId(), order.getPositionSide()),
+                    grown,
                     price,
                     liquidity,
                     true,
+                    grown == null ? null : grown.getCommissionAmount().subtract(commissionBefore),
                     at);
             if (order.getPlanId() != null) {
                 plans.entryFilled(
@@ -362,7 +367,7 @@ class FuturesSettlement {
         position.reduce(quantity, mark, realized, PositionCloseReason.LIQUIDATION, at);
         position.addLiquidationFee(fee);
         publishIfClosed(position);
-        positionFilled(order, position, mark, Liquidity.TAKER, false, at);
+        positionFilled(order, position, mark, Liquidity.TAKER, false, null, at);
         order.fill(quantity, mark, Rounding.toAmount(mark.multiply(quantity)), at);
         feed.futuresOrder(account, order);
         trimReduceOnly(account, order.getPairId(), order.getPositionSide(), at);
@@ -418,7 +423,7 @@ class FuturesSettlement {
         position.reduce(quantity, mark, realized, PositionCloseReason.LIQUIDATION, at);
         position.addLiquidationFee(fee);
         publishIfClosed(position);
-        positionFilled(order, position, mark, Liquidity.TAKER, false, at);
+        positionFilled(order, position, mark, Liquidity.TAKER, false, null, at);
         order.fill(quantity, mark, Rounding.toAmount(mark.multiply(quantity)), at);
         feed.futuresOrder(account, order);
         entityManager.flush();
@@ -756,6 +761,7 @@ class FuturesSettlement {
             BigDecimal price,
             Liquidity liquidity,
             boolean opened,
+            BigDecimal openingFee,
             Instant at) {
         if (position == null) {
             return;
@@ -779,6 +785,7 @@ class FuturesSettlement {
                 position.getClosedQuantity(),
                 position.getRealizedPnlAmount(),
                 position.getCommissionAmount().add(position.getLiquidationFeeAmount()),
+                openingFee == null ? null : Rounding.toAmount(openingFee),
                 position.getFundingAmount(),
                 position.getCloseReason() == null
                         ? null

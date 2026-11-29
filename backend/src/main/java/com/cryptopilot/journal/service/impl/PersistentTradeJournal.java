@@ -9,15 +9,18 @@ import com.cryptopilot.trading.PositionLevels;
 import com.cryptopilot.trading.RecordedPosition;
 import com.cryptopilot.trading.SimulatedFillLearning;
 import com.cryptopilot.trading.SimulatedLevelChange;
+import com.cryptopilot.trading.SpotExitPrice;
 import com.cryptopilot.trading.TradeJournal;
 import com.cryptopilot.trading.model.enums.PositionStatus;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.AccessLevel;
@@ -126,5 +129,19 @@ public class PersistentTradeJournal implements TradeJournal {
     @Transactional(propagation = Propagation.MANDATORY)
     public void closeRemainder(UUID positionId, BigDecimal price, Instant at) {
         fills.getObject().closeRemainder(positionId, price, at);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Set<UUID> openSpotPairs(UUID userId) {
+        return records.findOpenPaperSpotOf(userId).stream()
+                .map(TradingJournal::getPairId)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void closeSpotOnReset(UUID userId, Map<UUID, SpotExitPrice> prices, Instant at) {
+        fills.getObject().closeSpotOnReset(userId, prices, at);
     }
 }

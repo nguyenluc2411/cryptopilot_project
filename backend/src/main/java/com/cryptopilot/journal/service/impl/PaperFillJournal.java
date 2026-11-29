@@ -1,5 +1,7 @@
 package com.cryptopilot.journal.service.impl;
 
+import com.cryptopilot.common.exception.BusinessException;
+import com.cryptopilot.common.exception.ErrorCode;
 import com.cryptopilot.common.util.Rounding;
 import com.cryptopilot.journal.entity.TradingJournal;
 import com.cryptopilot.journal.repository.TradingJournalRepository;
@@ -9,6 +11,7 @@ import com.cryptopilot.market.model.enums.MarketType;
 import com.cryptopilot.paper.event.PaperFuturesPositionFilled;
 import com.cryptopilot.paper.event.PaperSpotFilled;
 import com.cryptopilot.trading.PlanOrderTerms;
+import com.cryptopilot.trading.SpotExitPrice;
 import com.cryptopilot.trading.TradingPlanApi;
 import com.cryptopilot.trading.event.PositionClosed;
 import com.cryptopilot.trading.model.enums.CloseReason;
@@ -19,6 +22,7 @@ import java.math.BigDecimal;
 import java.math.MathContext;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.AccessLevel;
@@ -38,15 +42,16 @@ import org.springframework.transaction.annotation.Transactional;
  * <ul>
  *   <li>Spot: a buy order opens one LONG record, its later fills add to it at their average price. A sale closes the
  *       Trader's open Spot records of the pair, each by the part of the sale it takes: a plan's sale its own record
- *       first, then the demo orders' records, then other plans', oldest first in each; a sale without a plan the demo
- *       orders' records first. A record with less than one step of the pair left closes at the average of its sales.
+ *       first, then the demo orders' records, oldest first in each; a sale without a plan the demo orders' records
+ *       only, never a plan's. A record with less than one step of the pair left closes at the average of its sales.
+ *       Amounts are in USDT, a non-USDT quote converted at the fill's rate (F7).
  *   <li>Futures: one record per position, opened by its first fill and following its entry and largest quantity;
  *       closed with the position's own average close price, realised PnL, fees and funding.
  * </ul>
  *
  * <p>A record whose order carries a plan is SIMULATED with the plan's levels; any other is DEMO_ORDER without levels
  * (no stop loss). A plan has one record: a second order of it records as a demo order. A sale or close of what was
- * bought before the journal followed paper trading (V77) finds no record and changes nothing.
+ * bought before the journal followed paper trading (V77), or the grant's coin, finds no record and changes nothing.
  *
  * <p>Rule: BM04 F-06, F-07; BR-35 to BR-38; D-97, D-117; RF-33, RF-35.
  */
@@ -95,7 +100,7 @@ public class PaperFillJournal {
                     fill.maxQuantity(),
                     fill.openedAt() == null ? fill.at() : fill.openedAt(),
                     fill.maker() ? LiquidityRole.MAKER : LiquidityRole.TAKER,
-                    Rounding.toAmount(fill.feeAmount()),
+                    Rounding.toAmount(fill.openingFee() == null ? fill.feeAmount() : fill.openingFee()),
                     plan.map(PlanOrderTerms::stopLoss).orElse(null),
                     plan.map(PlanOrderTerms::takeProfit).orElse(null),
                     null,
@@ -106,7 +111,11 @@ public class PaperFillJournal {
             return;
         }
         if (fill.open()) {
-            records.followPosition(id, fill.maxQuantity(), fill.entryPrice(), fill.leverage(), clock.instant());
+            // The first fill's fee is the new record's entry fee; each later opening fill adds its own (F8).
+            BigDecimal added = found.isPresent() && fill.opened() && fill.openingFee() != null
+                    ? fill.openingFee()
+                    : BigDecimal.ZERO;
+            records.followPosition(id, fill.maxQuantity(), fill.entryPrice(), fill.leverage(), added, clock.instant());
             refreshed(id);
             return;
         }
@@ -131,7 +140,12 @@ public class PaperFillJournal {
     private void bought(PaperSpotFilled fill) {
         Optional<TradingJournal> found = records.findByPaperOrderId(fill.orderId());
         if (found.isPresent()) {
-            records.addToEntry(found.get().getId(), fill.price(), fill.baseHeld(), fill.feeInQuote(), clock.instant());
+            records.addToEntry(
+                    found.get().getId(),
+                    fill.price(),
+                    fill.baseHeld(),
+                    inUsdt(fill.feeInQuote(), fill),
+                    clock.instant());
             refreshed(found.get().getId());
             return;
         }
@@ -148,7 +162,7 @@ public class PaperFillJournal {
                 fill.baseHeld(),
                 fill.at(),
                 fill.maker() ? LiquidityRole.MAKER : LiquidityRole.TAKER,
-                fill.feeInQuote(),
+                inUsdt(fill.feeInQuote(), fill),
                 plan.map(PlanOrderTerms::stopLoss).orElse(null),
                 plan.map(PlanOrderTerms::takeProfit).orElse(null),
                 fill.orderId(),
@@ -177,8 +191,8 @@ public class PaperFillJournal {
                     record.getId(),
                     taken,
                     fill.price().multiply(taken),
-                    Rounding.toAmount(realized),
-                    Rounding.toAmount(fill.feeInQuote().multiply(share)),
+                    Rounding.toAmount(inUsdt(realized, fill)),
+                    Rounding.toAmount(inUsdt(fill.feeInQuote().multiply(share), fill)),
                     now);
             boolean soldOut = open.subtract(taken).compareTo(step) < 0
                     && records.closeSoldOut(record.getId(), step, fill.at(), reason, now) == 1;
@@ -221,6 +235,62 @@ public class PaperFillJournal {
             announceClose(refreshed(id));
             log.info("RF-35 journal {} closed without an order: {} left below the step {}", id, rest, step);
         }
+    }
+
+    /**
+     * Closes every OPEN Spot record of the Trader that a paper buy opened, as the Spot wallet goes back to its grant
+     * (D-86): the rest exits at the pair's last price with no fee, MANUAL, in the reset's transaction. A plan's record
+     * is announced as any plan close is.
+     *
+     * <p>Rule: D-86; BR-35; RF-35.
+     * <p>Reference: Fowler, M. (2002). Patterns of Enterprise Application Architecture, Unit of Work.
+     *
+     * @param prices the last price of each pair the Trader holds a record of, with its quote's USDT rate
+     * @throws BusinessException {@code MARKET_PRICE_UNAVAILABLE} when a pair of a record has no price; the reset
+     *     rolls back
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void closeSpotOnReset(UUID userId, Map<UUID, SpotExitPrice> prices, Instant at) {
+        for (TradingJournal record : records.findOpenPaperSpotOf(userId)) {
+            SpotExitPrice exit = prices.get(record.getPairId());
+            if (exit == null) {
+                throw new BusinessException(
+                        ErrorCode.MARKET_PRICE_UNAVAILABLE,
+                        "no last price for pair " + record.getPairId() + " to close journal " + record.getId());
+            }
+            BigDecimal sold = record.getExitQuantity() == null ? BigDecimal.ZERO : record.getExitQuantity();
+            BigDecimal rest = record.getQuantity().subtract(sold);
+            Instant now = clock.instant();
+            if (rest.signum() > 0) {
+                BigDecimal realized =
+                        exit.price().subtract(record.getEntryPrice()).multiply(rest);
+                records.addExit(
+                        record.getId(),
+                        rest,
+                        exit.price().multiply(rest),
+                        Rounding.toAmount(inUsdt(realized, exit.quoteUsdtRate())),
+                        BigDecimal.ZERO,
+                        now);
+            }
+            if (records.closeSoldOut(record.getId(), spotStep(record.getPairId()), at, CloseReason.MANUAL.name(), now)
+                    == 1) {
+                announceClose(refreshed(record.getId()));
+                log.info("D-86 journal {} closed by the Spot wallet reset of {}", record.getId(), userId);
+            }
+        }
+    }
+
+    /** {@code amount} of the fill's quote coin in USDT (F7); without a rate, the quote amount as it is. */
+    private static BigDecimal inUsdt(BigDecimal amount, PaperSpotFilled fill) {
+        return inUsdt(amount, fill.quoteUsdtRate());
+    }
+
+    private static BigDecimal inUsdt(BigDecimal amount, BigDecimal quoteUsdtRate) {
+        if (quoteUsdtRate == null) {
+            log.warn("RF-35 no USDT rate for a journal amount of {}: kept in the quote coin", amount);
+            return amount;
+        }
+        return amount.multiply(quoteUsdtRate);
     }
 
     /** The pair's Spot step; without the pair, the smallest amount, so only an exact sale closes a record. */

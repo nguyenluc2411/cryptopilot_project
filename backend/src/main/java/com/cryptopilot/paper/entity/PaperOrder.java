@@ -17,6 +17,7 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
@@ -202,15 +203,30 @@ public class PaperOrder extends BaseEntity {
     @Column(name = "closed_at")
     private Instant closedAt;
 
+    /** An order the system places for itself (a liquidation, a pair stop close): never a plan's. Not stored. */
+    @Transient
+    private boolean systemOrder;
+
     /** For JPA only. */
     protected PaperOrder() {}
 
-    /** An order stored while a plan is applied carries the plan (RF-33). */
+    /** An order stored while a plan is applied carries the plan (RF-33); an order of the system never does. */
     @PrePersist
     void takePlanOfScope() {
-        if (planId == null) {
+        if (planId == null && !systemOrder) {
             planId = PlanOrderScope.current();
         }
+    }
+
+    /**
+     * Marks the order as the system's own, so a {@link PlanOrderScope} open on the thread does not give it the plan.
+     * Called before it is first stored.
+     *
+     * <p>Rule: D-117; RF-33.
+     */
+    public PaperOrder bySystem() {
+        this.systemOrder = true;
+        return this;
     }
 
     private PaperOrder(

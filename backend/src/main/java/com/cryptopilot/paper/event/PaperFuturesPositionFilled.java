@@ -30,6 +30,8 @@ import java.util.UUID;
  * @param closedQuantity the quantity closed so far
  * @param realizedPnl what it realised so far, fees and funding apart
  * @param feeAmount the commission and liquidation fee it paid so far
+ * @param openingFee the commission of this fill's opening part, when it opened or added to the position; else
+ *     {@code null}
  * @param fundingAmount the funding it received (positive) or paid (negative) so far
  * @param closeReason MANUAL, LIQUIDATION or SYSTEM once closed, else {@code null}
  * @param openedAt when it opened
@@ -54,6 +56,7 @@ public record PaperFuturesPositionFilled(
         BigDecimal closedQuantity,
         BigDecimal realizedPnl,
         BigDecimal feeAmount,
+        BigDecimal openingFee,
         BigDecimal fundingAmount,
         String closeReason,
         Instant openedAt,

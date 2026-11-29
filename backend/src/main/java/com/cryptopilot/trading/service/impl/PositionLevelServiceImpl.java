@@ -151,8 +151,8 @@ public class PositionLevelServiceImpl implements PositionLevelService {
     }
 
     /**
-     * The OPEN position of an EXECUTED plan on the demo account; any other plan, a closed position, or a record of the
-     * former engine from before V77 answers MSG43.
+     * The OPEN position of an EXECUTED plan on the demo account; any other plan or a closed position answers MSG43. The
+     * former engine's records from before V77 no longer exist: V79 closed them.
      */
     private OpenTrade openTrade(TradingPlan plan) {
         if (plan.getStatus() != PlanStatus.EXECUTED) {

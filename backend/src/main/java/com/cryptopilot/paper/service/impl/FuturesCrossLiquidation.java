@@ -246,13 +246,14 @@ class FuturesCrossLiquidation {
             PaperAccount account, FuturesPosition position, BigDecimal mark, Judgement judgement, Instant at) {
         OrderSide side = position.getDirection().closingSide();
         PaperOrder order = orders.save(PaperOrder.futuresMarket(
-                account.userId(),
-                position.getPairId(),
-                FuturesLiquidation.closingKey(FuturesLiquidation.AUTOCLOSE, at, position.getId()),
-                side,
-                position.getPositionSide(),
-                position.getQuantity(),
-                true));
+                        account.userId(),
+                        position.getPairId(),
+                        FuturesLiquidation.closingKey(FuturesLiquidation.AUTOCLOSE, at, position.getId()),
+                        side,
+                        position.getPositionSide(),
+                        position.getQuantity(),
+                        true)
+                .bySystem());
         BigDecimal others =
                 judgement.unrealized().subtract(judgement.unrealizedByPosition().get(position.getId()));
         settlement.liquidateCross(

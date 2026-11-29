@@ -24,6 +24,8 @@ import java.util.UUID;
  * @param feeInQuote the fee, in the quote asset (a buy's fee, taken in the base coin, valued at the fill price)
  * @param baseHeld what a buy left in the wallet: the quantity less its fee, taken in the base coin (TR-13); a sale's
  *     quantity
+ * @param quoteUsdtRate the USDT value of one quote coin at the fill (1 for USDT), or {@code null} when none is
+ *     known
  * @param at when it executed
  */
 public record PaperSpotFilled(
@@ -38,6 +40,7 @@ public record PaperSpotFilled(
         BigDecimal quantity,
         BigDecimal feeInQuote,
         BigDecimal baseHeld,
+        BigDecimal quoteUsdtRate,
         Instant at) {
 
     public PaperSpotFilled {

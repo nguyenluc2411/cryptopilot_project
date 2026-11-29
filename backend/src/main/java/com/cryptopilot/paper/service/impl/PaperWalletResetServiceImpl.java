@@ -10,6 +10,7 @@ import com.cryptopilot.common.lock.UserLock;
 import com.cryptopilot.market.CoinListing;
 import com.cryptopilot.market.MarketApi;
 import com.cryptopilot.market.MarketHealth;
+import com.cryptopilot.market.TradablePair;
 import com.cryptopilot.market.model.enums.MarketType;
 import com.cryptopilot.paper.config.PaperAccountProperties;
 import com.cryptopilot.paper.config.PaperResetProperties;
@@ -31,6 +32,8 @@ import com.cryptopilot.paper.repository.PaperOrderRepository;
 import com.cryptopilot.paper.repository.PaperWalletResetRepository;
 import com.cryptopilot.paper.service.PaperAccountService;
 import com.cryptopilot.paper.service.PaperWalletResetService;
+import com.cryptopilot.trading.SpotExitPrice;
+import com.cryptopilot.trading.TradeJournal;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -61,6 +64,8 @@ import org.springframework.transaction.annotation.Transactional;
  *       Futures wallet no open position, whose margin and liquidation price stand on the wallet.
  *   <li>Each coin moves to its grant, a coin outside the grant to zero, through RESET ledger rows that point at the
  *       reset; the coins of the Spot grant start their cost again at their price now, as at the opening (TR-13).
+ *   <li>A Spot reset closes the journal's OPEN Spot records of paper buys at each pair's last price (MANUAL), so a
+ *       later sale of the grant's coin never closes them (RF-35).
  *   <li>The reset is stored with the wallet's worth before and after, which the PnL of the day leaves out (TR-28).
  * </ol>
  *
@@ -88,6 +93,7 @@ class PaperWalletResetServiceImpl implements PaperWalletResetService {
     private final MarketHealth health;
     private final UserLock lock;
     private final Clock clock;
+    private final TradeJournal journal;
 
     @Override
     @Transactional
@@ -128,6 +134,10 @@ class PaperWalletResetServiceImpl implements PaperWalletResetService {
         }
 
         Instant now = clock.instant();
+        if (wallet == WalletType.SPOT) {
+            // The coin the records stand on goes back to the grant: they close now, not at a later sale (F3).
+            journal.closeSpotOnReset(userId, exitPrices(journal.openSpotPairs(userId)), now);
+        }
         PaperWalletReset reset =
                 resets.save(PaperWalletReset.of(userId, wallet, quota.periodStart(), now, worthOf(userId, wallet)));
         Ref ref = Ref.to(LedgerRefType.RESET, reset.getId());
@@ -225,6 +235,28 @@ class PaperWalletResetServiceImpl implements PaperWalletResetService {
                 moved.restartCost(price.known() ? price.valueOf(target) : null);
             }
         }
+    }
+
+    /**
+     * The last price of each pair with its quote's USDT rate, for the records a Spot reset closes.
+     *
+     * @throws BusinessException {@code MARKET_PRICE_UNAVAILABLE} when a pair has no price; the reset rolls back
+     */
+    private Map<UUID, SpotExitPrice> exitPrices(Set<UUID> pairIds) {
+        Map<UUID, SpotExitPrice> prices = new LinkedHashMap<>();
+        for (UUID pairId : pairIds) {
+            TradablePair pair = market.tradablePair(pairId, MarketType.SPOT)
+                    .orElseThrow(() -> new ResourceNotFoundException("CryptoPair", pairId));
+            BigDecimal last = market.currentLastPrice(MarketType.SPOT, pair.symbol())
+                    .orElseThrow(() -> new BusinessException(
+                            ErrorCode.MARKET_PRICE_UNAVAILABLE,
+                            "no current last price for " + pair.symbol() + " to close its journal records"));
+            BigDecimal rate = market.pairCoins(pairId)
+                    .map(coins -> usdtRates.current(coins.quote()).rate())
+                    .orElse(null);
+            prices.put(pairId, new SpotExitPrice(last, rate));
+        }
+        return prices;
     }
 
     private BigDecimal worthOf(UUID userId, WalletType wallet) {

@@ -66,6 +66,7 @@ import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -134,6 +135,8 @@ public class PaperOrderServiceImpl implements PaperOrderService {
     private final ApplicationEventPublisher events;
     private final PaperUserFeed feed;
     private final Clock clock;
+    /** Protects a plan's partly filled entry that ended (RF-33, F4); provided, as it places orders through here. */
+    private final ObjectProvider<PaperPlanServiceImpl> planOrders;
 
     @Override
     @Transactional
@@ -372,6 +375,7 @@ public class PaperOrderServiceImpl implements PaperOrderService {
         order.cancel(at);
         feed.order(account, order);
         events.publishEvent(new PaperOrderCanceled(order.getId()));
+        planOrders.getObject().entryEnded(account, order, at);
     }
 
     @Override

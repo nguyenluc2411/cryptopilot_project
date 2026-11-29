@@ -7,6 +7,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -54,4 +55,19 @@ public interface TradeJournal {
      * MANUAL, the rest exiting at {@code price}. Joins the caller's transaction; a position not OPEN is left as it is.
      */
     void closeRemainder(UUID positionId, BigDecimal price, Instant at);
+
+    /** The pairs of the Trader's OPEN Spot records that paper buys opened: what a Spot wallet reset closes (D-86). */
+    Set<UUID> openSpotPairs(UUID userId);
+
+    /**
+     * Closes the Trader's OPEN Spot records that paper buys opened, at each pair's last price, MANUAL, as the Spot
+     * wallet goes back to its grant (D-86). Joins the caller's transaction, after its paper lock.
+     *
+     * <p>Rule: D-86; BR-35; RF-35.
+     *
+     * @param prices the exit price of every pair {@link #openSpotPairs} named
+     * @throws com.cryptopilot.common.exception.BusinessException {@code MARKET_PRICE_UNAVAILABLE} when a pair has
+     *     none
+     */
+    void closeSpotOnReset(UUID userId, Map<UUID, SpotExitPrice> prices, Instant at);
 }

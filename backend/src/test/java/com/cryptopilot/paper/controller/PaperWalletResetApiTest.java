@@ -27,6 +27,7 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
@@ -228,6 +229,35 @@ class PaperWalletResetApiTest {
 
         assertThat(balance(trader, "SPOT", "USDT")).isEqualByComparingTo(before);
         assertThat(count("select count(*) from wallet_reset where user_id = ?", trader))
+                .isZero();
+    }
+
+    /**
+     * PR #120 F3: the coin a demo order bought goes back to the grant with the Spot wallet, so its OPEN record closes
+     * with the reset at the last price, MANUAL; a later sale finds no record of it to take.
+     */
+    @Test
+    void F3_aSpotReset_closesTheOpenSpotRecords() throws Exception {
+        UUID trader = traderWithAccount(PlanTier.PRO);
+        spotLast("100");
+        as(
+                        trader,
+                        post("/api/v1/paper/orders"),
+                        "{\"pairId\": \"" + pair + "\", \"market\": \"SPOT\", \"side\": \"BUY\","
+                                + " \"type\": \"MARKET\", \"quantity\": 1}")
+                .andExpect(status().is2xxSuccessful());
+        spotLast("104");
+
+        as(trader, post("/api/v1/paper/wallets/SPOT/reset")).andExpect(status().isOk());
+
+        Map<String, Object> record = sql.sql("""
+                        select trade_status, close_reason, exit_price, exit_quantity, quantity from trading_journal
+                         where user_id = ? and source = 'DEMO_ORDER'""").param(trader).query().singleRow();
+        assertThat(record.get("trade_status")).isEqualTo("CLOSED");
+        assertThat(record.get("close_reason")).isEqualTo("MANUAL");
+        assertThat((BigDecimal) record.get("exit_price")).isEqualByComparingTo("104");
+        assertThat((BigDecimal) record.get("exit_quantity")).isEqualByComparingTo((BigDecimal) record.get("quantity"));
+        assertThat(count("select count(*) from trading_journal where user_id = ? and trade_status = 'OPEN'", trader))
                 .isZero();
     }
 

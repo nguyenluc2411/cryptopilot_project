@@ -38,6 +38,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,6 +48,7 @@ import java.util.Optional;
 import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -128,6 +130,9 @@ public class PaperOrderLists {
     private final PaperOrderListRepository lists;
     private final PaperWallets wallets;
     private final SpotArrival arrival;
+    /** Protects a plan's partly filled entry that ended (RF-33, F4); provided, as it places orders through here. */
+    private final ObjectProvider<PaperPlanServiceImpl> planOrders;
+
     private final SpotStopTrigger stopTrigger;
     private final PaperUserFeed feed;
     private final ApplicationEventPublisher events;
@@ -391,6 +396,7 @@ public class PaperOrderLists {
                     .orElseThrow();
             wallets.unlock(account, WalletType.SPOT, lockedCoin(openOco.get(0)), locked);
         }
+        List<PaperOrder> ended = new ArrayList<>();
         for (PaperOrder leg : legs) {
             if (leg.isOpen() && !isOcoLeg(leg)) {
                 wallets.unlock(account, WalletType.SPOT, lockedCoin(leg), leg.lockedAmount());
@@ -399,9 +405,12 @@ public class PaperOrderLists {
                 leg.cancel(reason, at);
                 feed.order(account, leg);
                 events.publishEvent(new PaperOrderCanceled(leg.getId()));
+                ended.add(leg);
             }
         }
         refresh(list);
+        // Once the whole group ended, so its pending exits no longer count as the entry's protection (F4).
+        ended.forEach(leg -> planOrders.getObject().entryEnded(account, leg, at));
     }
 
     /** The group as the client sees it, its orders the working one first, then the take profit and the stop. */

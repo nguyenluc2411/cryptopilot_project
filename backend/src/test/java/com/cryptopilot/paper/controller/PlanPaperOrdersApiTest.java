@@ -9,12 +9,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.cryptopilot.auth.config.JwtConfig;
+import com.cryptopilot.journal.service.impl.PaperFillJournal;
 import com.cryptopilot.market.MarketTestData;
 import com.cryptopilot.market.MarketTrade;
+import com.cryptopilot.market.OrderBookDepth;
+import com.cryptopilot.market.OrderBookDepth.PriceLevel;
 import com.cryptopilot.market.client.StreamMessage.MarkPriceMessage;
 import com.cryptopilot.market.client.StreamMessage.TickerMessage;
 import com.cryptopilot.market.model.enums.MarketType;
 import com.cryptopilot.market.service.PriceCacheService;
+import com.cryptopilot.market.service.impl.TradingMarketData;
+import com.cryptopilot.paper.event.PaperSpotFilled;
 import com.cryptopilot.paper.job.PaperMatchingWorker;
 import com.cryptopilot.support.InAppNotifications;
 import com.cryptopilot.support.TestcontainersConfig;
@@ -48,6 +53,7 @@ import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Activating a plan places its paper orders (RF-33, D-117: one engine): a MARKET entry fills at once on the demo
@@ -85,6 +91,15 @@ class PlanPaperOrdersApiTest {
 
     @Autowired
     private PaperMatchingWorker paperWorker;
+
+    @Autowired
+    private PaperFillJournal fillJournal;
+
+    @Autowired
+    private TradingMarketData trading;
+
+    @Autowired
+    private TransactionTemplate transactions;
 
     private final List<UUID> traders = new ArrayList<>();
     private final List<String> preStoredCoins = new ArrayList<>();
@@ -683,6 +698,101 @@ class PlanPaperOrdersApiTest {
                                 .query(Long.class)
                                 .single()
                         == 1);
+    }
+
+    /**
+     * PR #120 F1: a manual sale of coin no record holds (the grant's) while a plan's OCO works leaves the plan's
+     * record OPEN and untouched, and announces no close.
+     */
+    @Test
+    void F1_aManualSaleOfUntrackedCoin_leavesThePlansRecordOpen() throws Exception {
+        UUID trader = traderWithAccount();
+        spotLast("100");
+        UUID plan = executedSpotMarket(trader);
+        sql.sql("""
+                        update wallet_balance b set free_amount = free_amount + 1 from coin c
+                         where c.coin_id = b.coin_id and b.user_id = ? and b.wallet_type = 'SPOT' and c.symbol = ?""").params(trader, base()).update();
+
+        demoSpotOrder(trader, "SELL", "1");
+
+        assertThat(recordStatus(plan)).isEqualTo("OPEN");
+        assertThat(sql.sql("select exit_quantity from trading_journal where plan_id = ?")
+                        .param(plan)
+                        .query(BigDecimal.class)
+                        .single())
+                .isZero();
+        assertThat(closedNotices(trader)).isZero();
+    }
+
+    /** PR #120 F1: a plan's sale larger than its own record takes the rest from the demo orders' records. */
+    @Test
+    void F1_aPlansSaleLargerThanItsRecord_fallsThroughToTheDemoRecords() throws Exception {
+        UUID trader = traderWithAccount();
+        spotLast("100");
+        demoSpotOrder(trader, "BUY", "1");
+        UUID plan = executedSpotMarket(trader);
+
+        transactions.executeWithoutResult(status -> fillJournal.on(new PaperSpotFilled(
+                trader,
+                UUID.randomUUID(),
+                plan,
+                pair,
+                false,
+                "MARKET",
+                false,
+                new BigDecimal("101"),
+                new BigDecimal("2.5"),
+                BigDecimal.ZERO,
+                new BigDecimal("2.5"),
+                BigDecimal.ONE,
+                Instant.now())));
+
+        assertThat(recordStatus(plan)).isEqualTo("CLOSED");
+        assertThat(demoRecords(trader))
+                .as("1.998 by the plan's record, 0.502 by the demo one")
+                .containsExactly("OPEN 0.502");
+    }
+
+    /**
+     * PR #120 F4: a LIMIT entry that filled in part and was then cancelled leaves its coin with a take profit and stop
+     * loss of the plan, sized from what filled.
+     */
+    @Test
+    void F4_aPartlyFilledEntryCancelled_getsItsStopLossForWhatFilled() throws Exception {
+        UUID trader = traderWithAccount();
+        spotLast("100");
+        // One coin offered at 100, the next at 101: the plan's limit buy of 2 at 100 takes one and the rest waits.
+        trading.recordDepth(new OrderBookDepth(
+                MarketType.SPOT,
+                pair,
+                TICKS.incrementAndGet(),
+                List.of(new PriceLevel(new BigDecimal("99"), BigDecimal.ONE)),
+                List.of(
+                        new PriceLevel(new BigDecimal("100"), BigDecimal.ONE),
+                        new PriceLevel(new BigDecimal("101"), BigDecimal.TEN)),
+                Instant.now()));
+        String created = body(as(trader, post(PLANS), spot("LIMIT", "100", true))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("EXECUTED")));
+        UUID plan = UUID.fromString(JsonPath.read(created, "$.id"));
+        UUID entry = sql.sql("select order_id from trade_order where plan_id = ? and order_type = 'LIMIT'")
+                .param(plan)
+                .query(UUID.class)
+                .single();
+        assertThat(sql.sql("select order_status || ' ' || executed_quantity || '/' || orig_quantity from trade_order"
+                                + " where order_id = ?")
+                        .param(entry)
+                        .query(String.class)
+                        .single())
+                .startsWith("PARTIALLY_FILLED");
+
+        as(trader, post("/api/v1/paper/orders/" + entry + "/cancel"), null).andExpect(status().isOk());
+
+        assertThat(sql.sql("""
+                        select order_type || ' ' || trim(trailing '.' from trim(trailing '0' from orig_quantity::text))
+                          from trade_order where plan_id = ? and order_status = 'NEW' order by order_type""").param(plan).query(String.class).list())
+                .as("1 bought less its 0.1 % fee")
+                .containsExactly("LIMIT_MAKER 0.999", "STOP_LOSS 0.999");
     }
 
     private void refusedAsSymbolInUse(UUID trader, String plan) throws Exception {

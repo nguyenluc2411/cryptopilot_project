@@ -31,7 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
  * engine). Paper trading prices the close at the current last price (never the mark price): what it sells, its taker
  * fee and, on Futures, the funding the position settled; the stored entry fee comes off the net. The close is a MARKET
  * order whose fill closes the journal record (RF-35), so the estimate equals the stored close when the price has not
- * moved. A record of the plans' former engine, from before V77, has no paper position and answers 409.
+ * moved. The former engine's records from before V77 were closed by V79, so every OPEN record has its paper link.
  *
  * <p>Rule: UC-21, BR-35, BR-36, BR-37, BR-38, BR-39; D-97; D-111 E2; D-117; RF-33; MSG21, MSG23.
  */

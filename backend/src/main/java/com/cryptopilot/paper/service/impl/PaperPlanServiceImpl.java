@@ -100,6 +100,12 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
     /** The statuses of an order that still works or waits to be placed. */
     static final Set<OrderStatus> LIVE = Set.of(OrderStatus.NEW, OrderStatus.PENDING_NEW, OrderStatus.PARTIALLY_FILLED);
 
+    /** The statuses an entry ends in without filling in full. */
+    private static final Set<OrderStatus> ENDED = Set.of(OrderStatus.CANCELED, OrderStatus.EXPIRED);
+
+    /** Set while a plan ends its own orders (close, new levels): those place or sell what follows themselves. */
+    private static final ThreadLocal<Boolean> ENDING_OWN = new ThreadLocal<>();
+
     private final PaperOrderService spot;
     private final FuturesOrderService futures;
     private final FuturesAlgoService algos;
@@ -308,6 +314,35 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
         log.info("RF-33 plan {} entry {} filled: its take profit and stop loss placed", planId, entry.getId());
     }
 
+    /**
+     * A plan's entry that filled in part and then was cancelled or expired: the coin bought or the position opened
+     * gets its stop loss (and take profit) as a filled entry does, sized from what actually filled. Called by the
+     * cancel and expiry paths once the order and its group ended; fail-soft as {@link #protectFilledEntry}, so the
+     * cancel always commits. A plan ending its own orders is left to place what follows itself.
+     *
+     * <p>Rule: BR-35, BR-71; RF-33.
+     * <p>Reference: Gray, J. & Reuter, A. (1993). Transaction Processing: Concepts and Techniques, §7.11.
+     */
+    void entryEnded(PaperAccount account, PaperOrder entry, Instant at) {
+        if (Boolean.TRUE.equals(ENDING_OWN.get())
+                || entry.getPlanId() == null
+                || !ENDED.contains(entry.getOrderStatus())
+                || entry.getExecutedQuantity().signum() <= 0) {
+            return;
+        }
+        BigDecimal price = entry.getAvgPrice() == null ? entry.getLimitPrice() : entry.getAvgPrice();
+        if (price == null) {
+            return;
+        }
+        log.info(
+                "RF-33 plan {} entry {} ended {} after {} filled: protecting what filled",
+                entry.getPlanId(),
+                entry.getId(),
+                entry.getOrderStatus(),
+                entry.getExecutedQuantity());
+        protectFilledEntry(account, entry, price, at);
+    }
+
     /** Whether the plan has an order on the closing side that works or waits. */
     private boolean hasExit(UUID planId, OrderSide entrySide) {
         return orders.findByPlanIdOrderByCreatedAtAsc(planId).stream()
@@ -424,19 +459,33 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
     /**
      * Cancels the plan's orders that still work, one at a time and read again each time: cancelling an entry also
      * ends the orders that wait on it (its group's legs, a Futures order's take profit and stop loss), and those must
-     * not be cancelled twice.
+     * not be cancelled twice. A partly filled entry cancelled here is not protected again: the caller sells it or
+     * places the new levels.
      *
-     * @return how many were cancelled
+     * @return how many were actually cancelled, an order that ended meanwhile not counted
      */
     private int cancelLive(UUID userId, UUID planId) {
         Set<UUID> tried = new HashSet<>();
-        Optional<PaperOrder> next;
-        while ((next = nextLive(planId, tried)).isPresent()) {
-            PaperOrder order = next.get();
-            tried.add(order.getId());
-            cancelOne(userId, order);
+        int cancelled = 0;
+        Boolean before = ENDING_OWN.get();
+        ENDING_OWN.set(Boolean.TRUE);
+        try {
+            Optional<PaperOrder> next;
+            while ((next = nextLive(planId, tried)).isPresent()) {
+                PaperOrder order = next.get();
+                tried.add(order.getId());
+                if (cancelOne(userId, order)) {
+                    cancelled++;
+                }
+            }
+        } finally {
+            if (before == null) {
+                ENDING_OWN.remove();
+            } else {
+                ENDING_OWN.set(before);
+            }
         }
-        return tried.size();
+        return cancelled;
     }
 
     private TradablePair pairOf(OpenTrade trade) {
@@ -592,14 +641,15 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
                 .findFirst();
     }
 
-    private void cancelOne(UUID userId, PaperOrder seen) {
+    /** Cancels the order, or its Spot group, when it still works; whether it did. */
+    private boolean cancelOne(UUID userId, PaperOrder seen) {
         // Read again under the lock: a cancel of an order that ended meanwhile would throw through the order
         // service's proxy and roll the caller back (F6).
         lock.lock(PaperAccountServiceImpl.LOCK_SCOPE, userId);
         PaperOrder order = orders.findById(seen.getId()).orElse(null);
         if (order == null || !stillCancellable(order)) {
             log.info("RF-33 plan order {} ended before its cancel, skipped", seen.getId());
-            return;
+            return false;
         }
         if (order.getMarketType() == MarketType.SPOT) {
             if (order.getListId() != null) {
@@ -607,7 +657,7 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
             } else {
                 spot.cancel(userId, order.getId());
             }
-            return;
+            return true;
         }
         String symbol = market.tradablePair(order.getPairId(), MarketType.FUTURES)
                 .orElseThrow(() -> new ResourceNotFoundException("CryptoPair", order.getPairId()))
@@ -617,6 +667,7 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
         } else {
             futures.cancel(userId, symbol, order.getId(), null);
         }
+        return true;
     }
 
     /** What the cancel services accept: an order that works, or for a Spot group any leg of it that works or waits. */

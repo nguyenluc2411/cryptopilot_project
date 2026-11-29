@@ -162,6 +162,7 @@ public class SpotSettlement {
                 quantity,
                 Rounding.toAmount(buy ? fee.multiply(price) : fee),
                 buy ? quantity.subtract(fee) : quantity,
+                quoteUsdt.rate(),
                 tradedAt));
         if (order.getPlanId() != null) {
             plans.entryFilled(order.getPlanId(), order.getId(), buy, price, maker, tradedAt);

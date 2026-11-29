@@ -284,9 +284,11 @@ public interface TradingJournalRepository extends Repository<TradingJournal, UUI
     boolean existsByPlanId(UUID planId);
 
     /**
-     * The Trader's OPEN Spot records from paper buys of the pair, in the order a sale takes them: a sale of a plan
-     * takes that plan's record first, then the demo orders' records, then other plans'; a sale without a plan takes
-     * the demo orders' records first, then the plans'. Oldest entry first within each group (BR-35, RF-35).
+     * The OPEN Spot records of the pair a sale may take, in the order it takes them: a plan's sale its own record,
+     * then the demo orders' records; a sale without a plan the demo orders' records only. Never another plan's record,
+     * whose OCO still holds its coin. Oldest entry first within each group (BR-35, RF-35).
+     *
+     * <p>Reference: Harris, L. (2003). Trading and Exchanges, ch. 4 (matching sales to buy lots).
      *
      * @param planId the plan of the sale order, or {@code null}
      */
@@ -294,10 +296,18 @@ public interface TradingJournalRepository extends Repository<TradingJournal, UUI
     @Query(
             value = "select * from trading_journal where user_id = :userId and pair_id = :pairId"
                     + " and trade_status = 'OPEN' and paper_order_id is not null"
-                    + " order by case when plan_id = cast(:planId as uuid) then 0 when plan_id is null then 1 else 2 end,"
-                    + " entry_time, journal_id",
+                    + " and (plan_id is null or plan_id = cast(:planId as uuid))"
+                    + " order by case when plan_id is null then 1 else 0 end, entry_time, journal_id",
             nativeQuery = true)
     List<TradingJournal> findOpenPaperSpot(UUID userId, UUID pairId, UUID planId);
+
+    /** The user's OPEN Spot records from paper buys, any pair: what a Spot wallet reset closes (D-86). */
+    @Transactional(readOnly = true)
+    @Query(
+            value = "select * from trading_journal where user_id = :userId and market_type = 'SPOT'"
+                    + " and trade_status = 'OPEN' and paper_order_id is not null order by entry_time, journal_id",
+            nativeQuery = true)
+    List<TradingJournal> findOpenPaperSpotOf(UUID userId);
 
     /** A later fill of the same Spot buy order: the quantity grows and the entry becomes their average. */
     @Modifying(flushAutomatically = true)
@@ -339,14 +349,21 @@ public interface TradingJournalRepository extends Repository<TradingJournal, UUI
             nativeQuery = true)
     int closeSoldOut(UUID id, BigDecimal step, Instant exitTime, String reason, Instant now);
 
-    /** An OPEN Futures record follows its position: the largest quantity, the average entry and the leverage. */
+    /**
+     * An OPEN Futures record follows its position: the largest quantity, the average entry and the leverage; an
+     * opening fill adds its commission to the entry fee (RF-35).
+     *
+     * @param addedEntryFee the commission of the fill that added to the position, 0 for any other fill
+     */
     @Modifying(flushAutomatically = true)
     @Query(
             value = "update trading_journal set quantity = :quantity, entry_price = :entryPrice,"
-                    + " leverage = :leverage, updated_at = :now, version = version + 1"
+                    + " leverage = :leverage, entry_fee_amount = coalesce(entry_fee_amount, 0) + :addedEntryFee,"
+                    + " updated_at = :now, version = version + 1"
                     + " where journal_id = :id and trade_status = 'OPEN'",
             nativeQuery = true)
-    int followPosition(UUID id, BigDecimal quantity, BigDecimal entryPrice, int leverage, Instant now);
+    int followPosition(
+            UUID id, BigDecimal quantity, BigDecimal entryPrice, int leverage, BigDecimal addedEntryFee, Instant now);
 
     /** Closes a Futures record with its position's own exit figures. */
     @Modifying(flushAutomatically = true)

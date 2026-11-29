@@ -246,7 +246,6 @@ public class FuturesPosition extends BaseEntity {
         returnedToCrossAmount = returnedToCrossAmount.add(amount);
     }
 
-    /** Adds the clearance fee its liquidation took (TR-22). */
     /** Adds the commission of one of the position's fills (TR-44). */
     public void addCommission(BigDecimal fee) {
         if (fee.signum() < 0) {
@@ -255,6 +254,7 @@ public class FuturesPosition extends BaseEntity {
         commissionAmount = commissionAmount.add(fee);
     }
 
+    /** Adds the clearance fee its liquidation took (TR-22). */
     public void addLiquidationFee(BigDecimal fee) {
         if (fee.signum() < 0) {
             throw new IllegalArgumentException("a liquidation fee is not negative, was " + fee.toPlainString());
