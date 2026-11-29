@@ -1340,7 +1340,7 @@ class TradingPlanApiTest {
         pastExpiry(active.getFirst());
         pastExpiry(executed);
 
-        expiry.expireDue(100);
+        expiry.expireDue(100, 10);
 
         as(trader, get(PLANS + "/" + active.getFirst()), null)
                 .andExpect(jsonPath("$.status").value("EXPIRED"));
@@ -1351,6 +1351,24 @@ class TradingPlanApiTest {
                 .andExpect(jsonPath("$.status").value("ACTIVE"));
         assertThat(awaitNotification(UUID.fromString(active.getFirst())))
                 .isEqualTo(symbol + " LONG plan expired before its entry was filled.");
+    }
+
+    /** PR #120 review (4): pages of one plan, each read after the last seen, still reach every due plan. */
+    @Test
+    void NSF09_pagesOfOne_reachEveryDuePlan() throws Exception {
+        UUID trader = trader();
+        lastPrice("100");
+        String first = id(as(trader, post(PLANS), spotLimit("90", "85", "110", true)));
+        String second = id(as(trader, post(PLANS), spotLimit("90", "85", "110", true)));
+        pastExpiry(first);
+        pastExpiry(second);
+
+        expiry.expireDue(1, 1000);
+
+        as(trader, get(PLANS + "/" + first), null)
+                .andExpect(jsonPath("$.status").value("EXPIRED"));
+        as(trader, get(PLANS + "/" + second), null)
+                .andExpect(jsonPath("$.status").value("EXPIRED"));
     }
 
     /** NSF-09: a position whose plan is EXECUTED keeps it EXECUTED past the plan's expiry. */
@@ -1364,7 +1382,7 @@ class TradingPlanApiTest {
                 .params(Timestamp.from(Instant.now().minusSeconds(60)), UUID.fromString(executed))
                 .update();
 
-        assertThat(expiry.expireDue(100)).isZero();
+        assertThat(expiry.expireDue(100, 10)).isZero();
 
         as(trader, get(PLANS + "/" + executed), null)
                 .andExpect(jsonPath("$.status").value("EXECUTED"))

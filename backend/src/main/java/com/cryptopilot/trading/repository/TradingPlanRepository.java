@@ -154,6 +154,16 @@ public interface TradingPlanRepository extends Repository<TradingPlan, UUID> {
     List<TradingPlan> findExpiring(Instant now, Limit limit);
 
     /**
+     * As {@link #findExpiring}, after the plan at ({@code afterExpiresAt}, {@code afterId}) in that order: the next
+     * page of a run, so a plan left behind (a failure, a pause, a replay) never holds the ones after it back.
+     */
+    @Query("select p from TradingPlan p where p.status = com.cryptopilot.trading.model.enums.PlanStatus.ACTIVE"
+            + " and p.expiresAt <= :now"
+            + " and (p.expiresAt > :afterExpiresAt or (p.expiresAt = :afterExpiresAt and p.id > :afterId))"
+            + " order by p.expiresAt, p.id")
+    List<TradingPlan> findExpiringAfter(Instant now, Instant afterExpiresAt, UUID afterId, Limit limit);
+
+    /**
      * Every waiting plan, for the matching books: the ACTIVE LIMIT and STOP plans with their entry and invalidation
      * levels. A STOP plan activated before the engine knew STOP entries is among them, so it is picked up at the next
      * start (BR-33, BR-68).

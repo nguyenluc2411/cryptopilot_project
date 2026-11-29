@@ -88,7 +88,7 @@ class PlanExpiryServiceImplTest {
         UUID failingId = failing.getId();
         doThrow(new IllegalStateException("cancel failed")).when(placer).cancel(failingOwner, failingId);
 
-        assertThat(expiry.expireDue(10)).isEqualTo(2);
+        assertThat(expiry.expireDue(10, 1)).isEqualTo(2);
 
         verify(transactions, times(3)).getTransaction(any());
         verify(transactions, times(2)).commit(any());
@@ -99,6 +99,50 @@ class PlanExpiryServiceImplTest {
         lockFirst.verify(plans).expireIfActive(eq(last.getId()), any());
     }
 
+    /**
+     * PR #120 review (4): more failing plans than a page holds never keep the later plans from expiring. Pages of 2:
+     * the first page is two failing plans, the next (read after the second) a third failing plan and a good one, the
+     * last (after that good one) one more good plan, shorter than a page, which ends the run.
+     */
+    @Test
+    void NSF09_failingPlansAtTheHead_neverHoldTheLaterPlansBack() {
+        TradingPlan failing1 = plan(PAIR);
+        TradingPlan failing2 = plan(PAIR);
+        TradingPlan failing3 = plan(PAIR);
+        TradingPlan good1 = plan(PAIR);
+        TradingPlan good2 = plan(PAIR);
+        when(plans.findExpiring(STORED_NOW, Limit.of(2))).thenReturn(List.of(failing1, failing2));
+        when(plans.findExpiringAfter(STORED_NOW, failing2.getExpiresAt(), failing2.getId(), Limit.of(2)))
+                .thenReturn(List.of(failing3, good1));
+        when(plans.findExpiringAfter(STORED_NOW, good1.getExpiresAt(), good1.getId(), Limit.of(2)))
+                .thenReturn(List.of(good2));
+        when(plans.expireIfActive(any(), any())).thenReturn(1);
+        for (TradingPlan failing : List.of(failing1, failing2, failing3)) {
+            UUID owner = failing.getUserId();
+            UUID id = failing.getId();
+            doThrow(new IllegalStateException("cancel failed")).when(placer).cancel(owner, id);
+        }
+
+        assertThat(expiry.expireDue(2, 10)).isEqualTo(2);
+
+        verify(plans).expireIfActive(good1.getId(), STORED_NOW);
+        verify(plans).expireIfActive(good2.getId(), STORED_NOW);
+        verify(transactions, times(3)).rollback(any());
+        verify(events, times(2)).publishEvent(any(TradingPlanExpired.class));
+    }
+
+    /** PR #120 review (4): the page cap ends a run even while every page is full; the rest waits for the next run. */
+    @Test
+    void NSF09_aRun_stopsAtItsPageCap() {
+        TradingPlan first = plan(PAIR);
+        when(plans.findExpiring(STORED_NOW, Limit.of(1))).thenReturn(List.of(first));
+        when(plans.expireIfActive(any(), any())).thenReturn(1);
+
+        assertThat(expiry.expireDue(1, 1)).isEqualTo(1);
+
+        verify(plans, never()).findExpiringAfter(any(), any(), any(), any());
+    }
+
     /** D-159 (I5): a due plan of a paused market waits; the replay after the pause may still fill it in time. */
     @Test
     void D159_aDuePlanOfAPausedMarket_isLeftForALaterRun() {
@@ -106,7 +150,7 @@ class PlanExpiryServiceImplTest {
         when(plans.findExpiring(STORED_NOW, Limit.of(10))).thenReturn(List.of(due));
         when(health.tradingOpen(MarketType.FUTURES)).thenReturn(false);
 
-        assertThat(expiry.expireDue(10)).isZero();
+        assertThat(expiry.expireDue(10, 1)).isZero();
         verify(plans, never()).expireIfActive(any(), any());
         verifyNoInteractions(events);
     }
@@ -123,7 +167,7 @@ class PlanExpiryServiceImplTest {
                         MarketType.FUTURES,
                         new PairFilters(new BigDecimal("0.01"), new BigDecimal("0.001"), new BigDecimal("5")))));
 
-        assertThat(expiry.expireDue(10)).isEqualTo(1);
+        assertThat(expiry.expireDue(10, 1)).isEqualTo(1);
 
         verify(events)
                 .publishEvent(new TradingPlanExpired(
@@ -144,7 +188,7 @@ class PlanExpiryServiceImplTest {
         when(plans.findExpiring(any(), any())).thenReturn(List.of(waiting));
         when(replays.isReplaying(MarketType.FUTURES, REPLAYING_PAIR)).thenReturn(true);
 
-        assertThat(expiry.expireDue(10)).isZero();
+        assertThat(expiry.expireDue(10, 1)).isZero();
 
         verify(plans, never()).expireIfActive(any(), any());
         verifyNoInteractions(events);
@@ -157,7 +201,7 @@ class PlanExpiryServiceImplTest {
         when(plans.findExpiring(any(), any())).thenReturn(List.of(decided));
         when(plans.expireIfActive(eq(decided.getId()), any())).thenReturn(0);
 
-        assertThat(expiry.expireDue(10)).isZero();
+        assertThat(expiry.expireDue(10, 1)).isZero();
 
         verifyNoInteractions(events);
         verify(placer, never()).cancel(any(), any());
@@ -171,7 +215,7 @@ class PlanExpiryServiceImplTest {
         when(plans.expireIfActive(eq(due.getId()), any())).thenReturn(1);
         when(market.tradablePair(PAIR, MarketType.FUTURES)).thenReturn(Optional.empty());
 
-        expiry.expireDue(10);
+        expiry.expireDue(10, 1);
 
         verify(events)
                 .publishEvent(new TradingPlanExpired(

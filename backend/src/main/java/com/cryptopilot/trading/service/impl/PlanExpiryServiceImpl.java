@@ -12,6 +12,7 @@ import com.cryptopilot.trading.service.ReplayLockService;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -28,7 +29,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * {@link TradingPlanExpired}. A plan of a pair whose restart or hole replay is running is left for a later run (D-79):
  * the replay may still fill or invalidate it from a candle before its expiry, which the Trader would otherwise lose.
  * Each plan expires in a transaction of its own, the paper lock taken before the plan row (NSF-07): one that fails is
- * logged and the batch goes on with the next.
+ * logged with its stack trace and the run goes on with the next. The due plans are read a page at a time after the
+ * last plan seen (keyset on expiry and id), so plans that fail or are left at the head never keep the later ones from
+ * being reached; a short page or the page cap ends the run.
  *
  * <p>Rule: NSF-07, NSF-09, BR-32, BR-62; D-79; TECHNICAL_DESIGN 7.7.
  *
@@ -73,32 +76,52 @@ public class PlanExpiryServiceImpl implements PlanExpiryService {
     }
 
     @Override
-    public int expireDue(int batchSize) {
+    public int expireDue(int batchSize, int maxBatches) {
         // To the microsecond, like the columns, so the stored instant reads back as it was written.
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         int expired = 0;
-        for (TradingPlan plan : plans.findExpiring(now, Limit.of(batchSize))) {
-            if (!health.tradingOpen(plan.getMarket())) {
-                // D-159 (I5): the replay after the pause may still fill or invalidate it before its expiry.
-                continue;
-            }
-            if (replays.isReplaying(plan.getMarket(), plan.getPairId())) {
-                log.info(
-                        "NSF-09 plan {} not expired yet: its pair {} {} is replaying (D-79)",
-                        plan.getId(),
-                        plan.getMarket(),
-                        plan.getPairId());
-                continue;
-            }
-            try {
-                if (Boolean.TRUE.equals(ownTransaction.execute(status -> expire(plan, now)))) {
+        TradingPlan last = null;
+        for (int page = 0; page < maxBatches; page++) {
+            List<TradingPlan> due = last == null
+                    ? plans.findExpiring(now, Limit.of(batchSize))
+                    : plans.findExpiringAfter(now, last.getExpiresAt(), last.getId(), Limit.of(batchSize));
+            for (TradingPlan plan : due) {
+                if (expireOne(plan, now)) {
                     expired++;
                 }
-            } catch (RuntimeException e) {
-                log.warn("NSF-09 plan {} not expired, left for the next run: {}", plan.getId(), e.toString());
             }
+            if (due.size() < batchSize) {
+                return expired;
+            }
+            last = due.get(due.size() - 1);
         }
+        log.warn(
+                "NSF-09 plan expiry stopped after {} pages of {}: the rest waits for the next run",
+                maxBatches,
+                batchSize);
         return expired;
+    }
+
+    /** Expires one due plan unless its market is paused or its pair is replaying; a failure is logged, not thrown. */
+    private boolean expireOne(TradingPlan plan, Instant now) {
+        if (!health.tradingOpen(plan.getMarket())) {
+            // D-159 (I5): the replay after the pause may still fill or invalidate it before its expiry.
+            return false;
+        }
+        if (replays.isReplaying(plan.getMarket(), plan.getPairId())) {
+            log.info(
+                    "NSF-09 plan {} not expired yet: its pair {} {} is replaying (D-79)",
+                    plan.getId(),
+                    plan.getMarket(),
+                    plan.getPairId());
+            return false;
+        }
+        try {
+            return Boolean.TRUE.equals(ownTransaction.execute(status -> expire(plan, now)));
+        } catch (RuntimeException e) {
+            log.warn("NSF-09 plan {} not expired, left for the next run", plan.getId(), e);
+            return false;
+        }
     }
 
     /** Expires one plan in the caller's transaction: whether it was still ACTIVE and is EXPIRED now. */
