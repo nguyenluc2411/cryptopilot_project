@@ -144,7 +144,7 @@ public class PaperFillJournal {
                     found.get().getId(),
                     fill.price(),
                     fill.baseHeld(),
-                    inUsdt(fill.feeInQuote(), fill),
+                    filledInUsdt(fill.feeInQuote(), fill, "entry fee"),
                     clock.instant());
             refreshed(found.get().getId());
             return;
@@ -162,7 +162,7 @@ public class PaperFillJournal {
                 fill.baseHeld(),
                 fill.at(),
                 fill.maker() ? LiquidityRole.MAKER : LiquidityRole.TAKER,
-                inUsdt(fill.feeInQuote(), fill),
+                filledInUsdt(fill.feeInQuote(), fill, "entry fee"),
                 plan.map(PlanOrderTerms::stopLoss).orElse(null),
                 plan.map(PlanOrderTerms::takeProfit).orElse(null),
                 fill.orderId(),
@@ -191,8 +191,8 @@ public class PaperFillJournal {
                     record.getId(),
                     taken,
                     fill.price().multiply(taken),
-                    Rounding.toAmount(inUsdt(realized, fill)),
-                    Rounding.toAmount(inUsdt(fill.feeInQuote().multiply(share), fill)),
+                    Rounding.toAmount(filledInUsdt(realized, fill, "result")),
+                    Rounding.toAmount(filledInUsdt(fill.feeInQuote().multiply(share), fill, "exit fee")),
                     now);
             boolean soldOut = open.subtract(taken).compareTo(step) < 0
                     && records.closeSoldOut(record.getId(), step, fill.at(), reason, now) == 1;
@@ -207,12 +207,15 @@ public class PaperFillJournal {
 
     /**
      * Closes an OPEN Spot record of a plan whose rest is below the pair's step, so no order can sell it (UC-21): the
-     * rest exits at {@code price} with no fee, the close is MANUAL and announced as any plan close (MSG23).
+     * rest exits at the exit's price with no fee, its result written in USDT at the exit's quote rate, the close is
+     * MANUAL and announced as any plan close (MSG23).
      *
      * <p>Rule: BR-35; RF-33, RF-35.
+     *
+     * @throws BusinessException {@code MARKET_PRICE_UNAVAILABLE} when a rest is left and its quote has no USDT rate
      */
     @Transactional(propagation = Propagation.MANDATORY)
-    public void closeRemainder(UUID id, BigDecimal price, Instant at) {
+    public void closeRemainder(UUID id, SpotExitPrice exit, Instant at) {
         TradingJournal record = refreshed(id);
         if (record.getStatus() != com.cryptopilot.trading.model.enums.PositionStatus.OPEN
                 || record.getPaperOrderId() == null) {
@@ -222,11 +225,12 @@ public class PaperFillJournal {
         BigDecimal rest = record.getQuantity().subtract(sold);
         Instant now = clock.instant();
         if (rest.signum() > 0) {
+            BigDecimal realized = exit.price().subtract(record.getEntryPrice()).multiply(rest);
             records.addExit(
                     id,
                     rest,
-                    price.multiply(rest),
-                    Rounding.toAmount(price.subtract(record.getEntryPrice()).multiply(rest)),
+                    exit.price().multiply(rest),
+                    Rounding.toAmount(closedInUsdt(realized, exit, record)),
                     BigDecimal.ZERO,
                     now);
         }
@@ -246,8 +250,8 @@ public class PaperFillJournal {
      * <p>Reference: Fowler, M. (2002). Patterns of Enterprise Application Architecture, Unit of Work.
      *
      * @param prices the last price of each pair the Trader holds a record of, with its quote's USDT rate
-     * @throws BusinessException {@code MARKET_PRICE_UNAVAILABLE} when a pair of a record has no price; the reset
-     *     rolls back
+     * @throws BusinessException {@code MARKET_PRICE_UNAVAILABLE} when a pair of a record has no price or its quote no
+     *     USDT rate; the reset rolls back
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void closeSpotOnReset(UUID userId, Map<UUID, SpotExitPrice> prices, Instant at) {
@@ -268,7 +272,7 @@ public class PaperFillJournal {
                         record.getId(),
                         rest,
                         exit.price().multiply(rest),
-                        Rounding.toAmount(inUsdt(realized, exit.quoteUsdtRate())),
+                        Rounding.toAmount(closedInUsdt(realized, exit, record)),
                         BigDecimal.ZERO,
                         now);
             }
@@ -280,17 +284,36 @@ public class PaperFillJournal {
         }
     }
 
-    /** {@code amount} of the fill's quote coin in USDT (F7); without a rate, the quote amount as it is. */
-    private static BigDecimal inUsdt(BigDecimal amount, PaperSpotFilled fill) {
-        return inUsdt(amount, fill.quoteUsdtRate());
+    /**
+     * {@code amount} of the fill's quote coin in USDT (F7). A fill has already happened on the wallet, so a missing
+     * rate never stops it: the journal's USDT column gets 0, never an amount in another coin, and a warning names
+     * what was left out.
+     */
+    private static BigDecimal filledInUsdt(BigDecimal amount, PaperSpotFilled fill, String what) {
+        if (fill.quoteUsdtRate() == null) {
+            log.warn(
+                    "RF-35 no USDT rate for the quote of pair {} at Spot order {}: its {} of {} in the quote coin is"
+                            + " written as 0 USDT",
+                    fill.pairId(),
+                    fill.orderId(),
+                    what,
+                    amount);
+            return BigDecimal.ZERO;
+        }
+        return amount.multiply(fill.quoteUsdtRate());
     }
 
-    private static BigDecimal inUsdt(BigDecimal amount, BigDecimal quoteUsdtRate) {
-        if (quoteUsdtRate == null) {
-            log.warn("RF-35 no USDT rate for a journal amount of {}: kept in the quote coin", amount);
-            return amount;
+    /**
+     * {@code amount} of the exit's quote coin in USDT, for a close the system makes without a fill (a rest below the
+     * step, a reset): it can wait for a rate, so without one it is refused rather than written wrong.
+     */
+    private static BigDecimal closedInUsdt(BigDecimal amount, SpotExitPrice exit, TradingJournal record) {
+        if (exit.quoteUsdtRate() == null) {
+            throw new BusinessException(
+                    ErrorCode.MARKET_PRICE_UNAVAILABLE,
+                    "no USDT rate for the quote of pair " + record.getPairId() + " to close journal " + record.getId());
         }
-        return amount.multiply(quoteUsdtRate);
+        return amount.multiply(exit.quoteUsdtRate());
     }
 
     /** The pair's Spot step; without the pair, the smallest amount, so only an exact sale closes a record. */

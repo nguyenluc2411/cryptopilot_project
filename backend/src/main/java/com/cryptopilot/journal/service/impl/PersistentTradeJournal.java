@@ -12,7 +12,6 @@ import com.cryptopilot.trading.SimulatedLevelChange;
 import com.cryptopilot.trading.SpotExitPrice;
 import com.cryptopilot.trading.TradeJournal;
 import com.cryptopilot.trading.model.enums.PositionStatus;
-import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Collection;
@@ -127,8 +126,8 @@ public class PersistentTradeJournal implements TradeJournal {
     /** Joins the caller's transaction: the close of the plan's position and of its record commit together. */
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
-    public void closeRemainder(UUID positionId, BigDecimal price, Instant at) {
-        fills.getObject().closeRemainder(positionId, price, at);
+    public void closeRemainder(UUID positionId, SpotExitPrice exit, Instant at) {
+        fills.getObject().closeRemainder(positionId, exit, at);
     }
 
     @Override

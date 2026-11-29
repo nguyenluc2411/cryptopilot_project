@@ -89,6 +89,7 @@ class PaperPlanServiceImplTest {
             orders,
             mock(PaperOrderProperties.class),
             market,
+            mock(QuoteUsdtRate.class),
             plans,
             mock(FuturesAccountService.class),
             balances,

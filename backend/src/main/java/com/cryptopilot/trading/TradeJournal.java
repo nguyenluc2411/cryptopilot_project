@@ -1,7 +1,6 @@
 package com.cryptopilot.trading;
 
 import com.cryptopilot.trading.model.enums.PositionStatus;
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -52,9 +51,13 @@ public interface TradeJournal {
 
     /**
      * Closes the OPEN Spot position of a plan whose rest is below the pair's step, which no order can sell (UC-21):
-     * MANUAL, the rest exiting at {@code price}. Joins the caller's transaction; a position not OPEN is left as it is.
+     * MANUAL, the rest exiting at the exit's price, its result in USDT at the exit's quote rate. Joins the caller's
+     * transaction; a position not OPEN is left as it is.
+     *
+     * @throws com.cryptopilot.common.exception.BusinessException {@code MARKET_PRICE_UNAVAILABLE} when a rest is left
+     *     and the exit has no quote rate
      */
-    void closeRemainder(UUID positionId, BigDecimal price, Instant at);
+    void closeRemainder(UUID positionId, SpotExitPrice exit, Instant at);
 
     /** The pairs of the Trader's OPEN Spot records that paper buys opened: what a Spot wallet reset closes (D-86). */
     Set<UUID> openSpotPairs(UUID userId);

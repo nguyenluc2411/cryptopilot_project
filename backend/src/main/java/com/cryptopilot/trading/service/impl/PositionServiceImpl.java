@@ -1,11 +1,14 @@
 package com.cryptopilot.trading.service.impl;
 
+import com.cryptopilot.common.exception.BusinessException;
+import com.cryptopilot.common.exception.ErrorCode;
 import com.cryptopilot.common.exception.ResourceNotFoundException;
 import com.cryptopilot.common.util.Rounding;
 import com.cryptopilot.market.MarketHealth;
 import com.cryptopilot.trading.OpenTrade;
 import com.cryptopilot.trading.PlanOrderPlacer;
 import com.cryptopilot.trading.RecordedPosition;
+import com.cryptopilot.trading.SpotExitPrice;
 import com.cryptopilot.trading.TradeJournal;
 import com.cryptopilot.trading.dto.response.CloseEstimateResponse;
 import com.cryptopilot.trading.dto.response.TradingPlanResponse;
@@ -54,11 +57,15 @@ public class PositionServiceImpl implements PositionService {
     public CloseEstimateResponse closeEstimate(UUID userId, UUID planId) {
         OpenTrade trade = openTrade(userId, planId);
         PlanOrderPlacer.PlanExitQuote quote = orderPlacer.getObject().quoteClose(userId, trade);
+        // The record's entry fee is in USDT (F7): the price result and the exit fee, in the quote, are brought to it.
+        BigDecimal rate = rateOf(quote, trade);
         BigDecimal move = quote.exitPrice().subtract(trade.entryPrice());
-        BigDecimal priceResult = Rounding.toAmount(
-                (trade.direction() == Direction.LONG ? move : move.negate()).multiply(quote.quantity()));
+        BigDecimal priceResult = Rounding.toAmount((trade.direction() == Direction.LONG ? move : move.negate())
+                .multiply(quote.quantity())
+                .multiply(rate));
+        BigDecimal exitFee = Rounding.toAmount(quote.exitFee().multiply(rate));
         BigDecimal entryFee = trade.entryFee() == null ? BigDecimal.ZERO : trade.entryFee();
-        BigDecimal net = priceResult.subtract(entryFee).subtract(quote.exitFee());
+        BigDecimal net = priceResult.subtract(entryFee).subtract(exitFee);
         if (quote.fundingSoFar() != null) {
             net = net.add(quote.fundingSoFar());
         }
@@ -67,7 +74,7 @@ public class PositionServiceImpl implements PositionService {
                 quote.exitPrice(),
                 priceResult,
                 entryFee,
-                quote.exitFee(),
+                exitFee,
                 quote.fundingSoFar(),
                 false,
                 Rounding.toAmount(net),
@@ -82,11 +89,27 @@ public class PositionServiceImpl implements PositionService {
         PlanOrderPlacer placer = orderPlacer.getObject();
         if (!placer.close(userId, trade)) {
             // Less than one step left (F1): the record closes at the current price without an order.
+            PlanOrderPlacer.PlanExitQuote quote = placer.quoteClose(userId, trade);
             journal.closeRemainder(
-                    trade.positionId(), placer.quoteClose(userId, trade).currentPrice(), clock.instant());
+                    trade.positionId(),
+                    new SpotExitPrice(quote.currentPrice(), quote.quoteUsdtRate()),
+                    clock.instant());
         }
         log.info("UC-21 position {} of plan {} closed by its Trader on the demo account", trade.positionId(), planId);
         return tradingPlans.get(userId, planId);
+    }
+
+    /**
+     * The quote's USDT rate of a close estimate: a manual close can wait for one, so without it the estimate is
+     * refused rather than shown in two units.
+     */
+    private static BigDecimal rateOf(PlanOrderPlacer.PlanExitQuote quote, OpenTrade trade) {
+        if (quote.quoteUsdtRate() == null) {
+            throw new BusinessException(
+                    ErrorCode.MARKET_PRICE_UNAVAILABLE,
+                    "no USDT rate for the quote of the pair of plan " + trade.planId() + " to estimate its close");
+        }
+        return quote.quoteUsdtRate();
     }
 
     /**

@@ -77,11 +77,14 @@ public interface PlanOrderPlacer {
      * @param quantity what it sells or reduces
      * @param exitFee the taker fee of it, in the quote asset
      * @param fundingSoFar the funding the Futures position has settled (negative when paid), {@code null} on Spot
+     * @param quoteUsdtRate the USDT value of one quote coin now (1 for USDT and on Futures, USDⓈ-M), {@code null}
+     *     when none is known
      */
     record PlanExitQuote(
             BigDecimal currentPrice,
             BigDecimal exitPrice,
             BigDecimal quantity,
             BigDecimal exitFee,
-            BigDecimal fundingSoFar) {}
+            BigDecimal fundingSoFar,
+            BigDecimal quoteUsdtRate) {}
 }

@@ -86,9 +86,12 @@ class PaperFillJournalTest {
                         eq(AT));
     }
 
-    /** F7: without a known rate, the quote amounts are written as they are. */
+    /**
+     * F7: a fill has already happened on the wallet, so a missing rate never stops it; the USDT columns get 0, never
+     * an amount in BTC.
+     */
     @Test
-    void F7_withoutARate_theQuoteAmountsAreKept() {
+    void F7_aFillWithoutARate_writesZeroUsdt_notTheQuoteAmount() {
         TradingJournal bought = spotRecord("0.05", "1");
         when(records.findOpenPaperSpot(user, pair, null)).thenReturn(List.of(bought));
         when(entities.find(eq(TradingJournal.class), any())).thenReturn(bought);
@@ -100,9 +103,89 @@ class PaperFillJournalTest {
                         any(),
                         any(),
                         any(),
-                        argThat(realized -> realized.compareTo(new BigDecimal("0.01")) == 0),
-                        argThat(fee -> fee.compareTo(new BigDecimal("0.00006")) == 0),
+                        argThat(realized -> realized.signum() == 0),
+                        argThat(fee -> fee.signum() == 0),
                         eq(AT));
+    }
+
+    /**
+     * F7, one ETHBTC record through its life, BTC at 60,000 USDT: a buy of 1 ETH at 0.05 with a fee of 0.00005 BTC
+     * opens it with an entry fee of 3 USDT; a sale of 0.4 at 0.06 (fee 0.000024 BTC) writes 0.004 BTC = 240 USDT and
+     * 1.44 USDT; the rest of 0.6 closed below the step at 0.055 writes 0.003 BTC = 180 USDT.
+     */
+    @Test
+    void F7_anEthBtcRecord_isWrittenInUsdt_fromItsBuyToItsRemainder() {
+        when(records.findByPaperOrderId(any())).thenReturn(Optional.empty());
+        when(records.saveAndFlush(any())).thenAnswer(call -> call.getArgument(0));
+
+        journal.on(spotBuy("0.05", "1", "0.00005", "60000"));
+
+        verify(records).saveAndFlush(argThat(saved -> saved.getEntryFee().compareTo(new BigDecimal("3")) == 0));
+
+        TradingJournal record = spotRecord("0.05", "1");
+        when(records.findOpenPaperSpot(user, pair, null)).thenReturn(List.of(record));
+        when(entities.find(TradingJournal.class, record.getId())).thenReturn(record);
+
+        journal.on(spotSale("0.06", "0.4", "0.000024", "60000"));
+
+        verify(records)
+                .addExit(
+                        eq(record.getId()),
+                        argThat(quantity -> quantity.compareTo(new BigDecimal("0.4")) == 0),
+                        any(),
+                        argThat(realized -> realized.compareTo(new BigDecimal("240")) == 0),
+                        argThat(fee -> fee.compareTo(new BigDecimal("1.44")) == 0),
+                        eq(AT));
+
+        ReflectionTestUtils.setField(record, "exitQuantity", new BigDecimal("0.4"));
+        journal.closeRemainder(record.getId(), new SpotExitPrice(new BigDecimal("0.055"), new BigDecimal("60000")), AT);
+
+        verify(records)
+                .addExit(
+                        eq(record.getId()),
+                        argThat(quantity -> quantity.compareTo(new BigDecimal("0.6")) == 0),
+                        any(),
+                        argThat(realized -> realized.compareTo(new BigDecimal("180")) == 0),
+                        argThat(fee -> fee.signum() == 0),
+                        eq(AT));
+    }
+
+    /** F7: a reset closes an ETHBTC record in USDT: (0.055 − 0.05) × 1 BTC at 60,000 = 300 USDT. */
+    @Test
+    void F7_aResetClosesAnEthBtcRecord_inUsdt() {
+        TradingJournal record = spotRecord("0.05", "1");
+        when(records.findOpenPaperSpotOf(user)).thenReturn(List.of(record));
+
+        journal.closeSpotOnReset(
+                user, Map.of(pair, new SpotExitPrice(new BigDecimal("0.055"), new BigDecimal("60000"))), AT);
+
+        verify(records)
+                .addExit(
+                        eq(record.getId()),
+                        any(),
+                        any(),
+                        argThat(realized -> realized.compareTo(new BigDecimal("300")) == 0),
+                        any(),
+                        eq(AT));
+    }
+
+    /** F7: a close the system makes without a fill (a rest, a reset) is refused without the quote's rate. */
+    @Test
+    void F7_aRemainderOrAResetWithoutARate_isRefused() {
+        TradingJournal record = spotRecord("0.05", "1");
+        when(entities.find(TradingJournal.class, record.getId())).thenReturn(record);
+        when(records.findOpenPaperSpotOf(user)).thenReturn(List.of(record));
+        SpotExitPrice noRate = new SpotExitPrice(new BigDecimal("0.055"), null);
+
+        assertThatThrownBy(() -> journal.closeRemainder(record.getId(), noRate, AT))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).errorCode())
+                .isEqualTo(ErrorCode.MARKET_PRICE_UNAVAILABLE);
+        assertThatThrownBy(() -> journal.closeSpotOnReset(user, Map.of(pair, noRate), AT))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).errorCode())
+                .isEqualTo(ErrorCode.MARKET_PRICE_UNAVAILABLE);
+        verify(records, never()).addExit(any(), any(), any(), any(), any(), any());
     }
 
     /** F8: a fill that adds to an open Futures position adds its own commission to the record's entry fee. */
@@ -188,7 +271,7 @@ class PaperFillJournalTest {
         TradingJournal unlinked = futuresRecord(UUID.randomUUID());
         for (TradingJournal record : List.of(closed, unlinked)) {
             when(entities.find(TradingJournal.class, record.getId())).thenReturn(record);
-            journal.closeRemainder(record.getId(), BigDecimal.TEN, AT);
+            journal.closeRemainder(record.getId(), new SpotExitPrice(BigDecimal.TEN, BigDecimal.ONE), AT);
         }
 
         verify(records, never()).closeSoldOut(any(), any(), any(), any(), any());
@@ -201,7 +284,7 @@ class PaperFillJournalTest {
         ReflectionTestUtils.setField(record, "exitQuantity", BigDecimal.ONE);
         when(entities.find(TradingJournal.class, record.getId())).thenReturn(record);
 
-        journal.closeRemainder(record.getId(), BigDecimal.TEN, AT);
+        journal.closeRemainder(record.getId(), new SpotExitPrice(BigDecimal.TEN, BigDecimal.ONE), AT);
 
         verify(records, never()).addExit(any(), any(), any(), any(), any(), any());
         verify(events, never()).publishEvent(any());
@@ -387,6 +470,23 @@ class PaperFillJournalTest {
                 null,
                 null,
                 position);
+    }
+
+    private PaperSpotFilled spotBuy(String price, String quantity, String fee, String rate) {
+        return new PaperSpotFilled(
+                user,
+                UUID.randomUUID(),
+                null,
+                pair,
+                true,
+                "MARKET",
+                false,
+                new BigDecimal(price),
+                new BigDecimal(quantity),
+                new BigDecimal(fee),
+                new BigDecimal(quantity),
+                rate == null ? null : new BigDecimal(rate),
+                AT);
     }
 
     private PaperSpotFilled spotSale(String price, String quantity, String fee, String rate) {

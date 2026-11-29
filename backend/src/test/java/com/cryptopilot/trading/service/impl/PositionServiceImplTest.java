@@ -8,6 +8,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.cryptopilot.common.exception.BusinessException;
+import com.cryptopilot.common.exception.ErrorCode;
 import com.cryptopilot.common.exception.ResourceNotFoundException;
 import com.cryptopilot.market.MarketHealth;
 import com.cryptopilot.market.model.enums.MarketType;
@@ -15,6 +17,7 @@ import com.cryptopilot.trading.OpenTrade;
 import com.cryptopilot.trading.PlanOrderPlacer;
 import com.cryptopilot.trading.PlanOrderPlacer.PlanExitQuote;
 import com.cryptopilot.trading.RecordedPosition;
+import com.cryptopilot.trading.SpotExitPrice;
 import com.cryptopilot.trading.TradeJournal;
 import com.cryptopilot.trading.dto.response.CloseEstimateResponse;
 import com.cryptopilot.trading.dto.response.TradingPlanResponse;
@@ -147,7 +150,51 @@ class PositionServiceImplTest {
 
         assertThat(service.closePosition(USER, PLAN)).isSameAs(answered);
 
-        verify(journal).closeRemainder(trade.positionId(), new BigDecimal("104"), NOW);
+        verify(journal)
+                .closeRemainder(trade.positionId(), new SpotExitPrice(new BigDecimal("104"), BigDecimal.ONE), NOW);
+    }
+
+    /**
+     * F7: on an ETHBTC position (entry 0.05, 2 ETH, entry fee 0.04 USDT) quoted at 0.06 with an exit fee of 0.00012
+     * BTC and BTC at 60,000 USDT, the price result and the exit fee are shown in USDT like the entry fee:
+     * (0.06 − 0.05) × 2 × 60,000 = 1,200; 0.00012 × 60,000 = 7.2; net 1,200 − 0.04 − 7.2 = 1,192.76.
+     */
+    @Test
+    void F7_theEstimate_ofABtcQuotedPair_isInUsdt() {
+        OpenTrade trade = open(MarketType.SPOT, Direction.LONG, "0.05");
+        when(placer.quoteClose(USER, trade))
+                .thenReturn(new PlanExitQuote(
+                        new BigDecimal("0.06"),
+                        new BigDecimal("0.06"),
+                        new BigDecimal("2"),
+                        new BigDecimal("0.00012"),
+                        null,
+                        new BigDecimal("60000")));
+
+        CloseEstimateResponse estimate = service.closeEstimate(USER, PLAN);
+
+        assertThat(estimate.priceResult()).isEqualByComparingTo("1200");
+        assertThat(estimate.estimatedExitFee()).isEqualByComparingTo("7.2");
+        assertThat(estimate.estimatedNetPnl()).isEqualByComparingTo("1192.76");
+    }
+
+    /** F7: without the quote's USDT rate the estimate is refused rather than mixing two units. */
+    @Test
+    void F7_withoutAQuoteRate_theEstimateIsRefused() {
+        OpenTrade trade = open(MarketType.SPOT, Direction.LONG, "0.05");
+        when(placer.quoteClose(USER, trade))
+                .thenReturn(new PlanExitQuote(
+                        new BigDecimal("0.06"),
+                        new BigDecimal("0.06"),
+                        new BigDecimal("2"),
+                        new BigDecimal("0.00012"),
+                        null,
+                        null));
+
+        assertThatThrownBy(() -> service.closeEstimate(USER, PLAN))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).errorCode())
+                .isEqualTo(ErrorCode.MARKET_PRICE_UNAVAILABLE);
     }
 
     /** MSG41: another Trader's plan is not found. */
@@ -180,13 +227,21 @@ class PositionServiceImplTest {
     }
 
     private OpenTrade open(MarketType market, Direction direction) {
-        OpenTrade trade = trade(market, direction);
+        return open(market, direction, "100");
+    }
+
+    private OpenTrade open(MarketType market, Direction direction, String entry) {
+        OpenTrade trade = trade(market, direction, new BigDecimal(entry));
         when(journal.openSimulatedTrades(USER)).thenReturn(List.of(trade));
         when(journal.positionOf(PLAN)).thenReturn(Optional.of(recorded(true)));
         return trade;
     }
 
     private static OpenTrade trade(MarketType market, Direction direction) {
+        return trade(market, direction, new BigDecimal("100"));
+    }
+
+    private static OpenTrade trade(MarketType market, Direction direction, BigDecimal entry) {
         return new OpenTrade(
                 UUID.randomUUID(),
                 PLAN,
@@ -194,7 +249,7 @@ class PositionServiceImplTest {
                 PAIR,
                 market,
                 direction,
-                new BigDecimal("100"),
+                entry,
                 ENTRY,
                 new BigDecimal("2"),
                 LiquidityRole.TAKER,
@@ -226,6 +281,6 @@ class PositionServiceImplTest {
 
     private static PlanExitQuote quote(String price, String quantity, String exitFee, BigDecimal funding) {
         BigDecimal at = new BigDecimal(price);
-        return new PlanExitQuote(at, at, new BigDecimal(quantity), new BigDecimal(exitFee), funding);
+        return new PlanExitQuote(at, at, new BigDecimal(quantity), new BigDecimal(exitFee), funding, BigDecimal.ONE);
     }
 }

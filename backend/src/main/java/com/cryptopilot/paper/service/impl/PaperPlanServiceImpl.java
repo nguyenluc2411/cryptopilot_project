@@ -113,6 +113,7 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
     private final PaperOrderRepository orders;
     private final PaperOrderProperties fees;
     private final MarketApi market;
+    private final QuoteUsdtRate usdtRates;
     private final TradingPlanApi plans;
     private final FuturesAccountService accounts;
     private final PaperBalanceRepository balances;
@@ -185,12 +186,15 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
         if (trade.market() == MarketType.SPOT) {
             BigDecimal quantity = sellable(userId, trade, pair, true);
             BigDecimal fee = Rounding.toAmount(last.multiply(quantity).multiply(fees.spotTakerFeeRate()));
-            return new PlanExitQuote(last, last, quantity, fee, null);
+            BigDecimal rate = market.pairCoins(pair.pairId())
+                    .map(coins -> usdtRates.current(coins.quote()).rate())
+                    .orElse(null);
+            return new PlanExitQuote(last, last, quantity, fee, null, rate);
         }
         BigDecimal quantity = openPosition(userId, pair).positionAmt().abs();
         BigDecimal rate = configs.commissionRate(userId, pair.symbol()).takerCommissionRate();
         BigDecimal fee = Rounding.toAmount(last.multiply(quantity).multiply(rate));
-        return new PlanExitQuote(last, last, quantity, fee, fundingOf(userId, pair));
+        return new PlanExitQuote(last, last, quantity, fee, fundingOf(userId, pair), BigDecimal.ONE);
     }
 
     @Override
