@@ -47,6 +47,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 
 /**
@@ -94,16 +95,18 @@ class PaperPlanServiceImplTest {
             mock(FuturesAccountService.class),
             balances,
             positions,
-            fills,
-            spotLists,
-            futuresLists,
-            margins,
             mock(UserLock.class),
-            mock(SpotOrderLimits.class),
-            events);
+            mock(SpotOrderLimits.class));
+
+    @SuppressWarnings("unchecked")
+    private final ObjectProvider<PaperOrderLists> spotListsProvider = mock(ObjectProvider.class);
+
+    private final PlanEntryProtection protection = new PlanEntryProtection(
+            plans, orders, market, balances, fills, spotListsProvider, futuresLists, margins, events);
 
     @BeforeEach
     void pairs() {
+        when(spotListsProvider.getObject()).thenReturn(spotLists);
         when(market.tradablePair(PAIR, MarketType.SPOT))
                 .thenReturn(Optional.of(new TradablePair(PAIR, "ETHUSDT", MarketType.SPOT, FILTERS, true)));
         when(market.tradablePair(PAIR, MarketType.FUTURES))
@@ -123,7 +126,7 @@ class PaperPlanServiceImplTest {
         held("1.9985", "1.9985");
         when(market.currentLastPrice(MarketType.SPOT, "ETHUSDT")).thenReturn(Optional.of(new BigDecimal("100")));
 
-        service.protectFilledEntry(ACCOUNT, entry, new BigDecimal("100"), AT);
+        protection.protectFilledEntry(ACCOUNT, entry, new BigDecimal("100"), AT);
 
         verify(spotLists)
                 .protect(
@@ -144,7 +147,7 @@ class PaperPlanServiceImplTest {
         held("2", "2");
         when(market.currentLastPrice(MarketType.SPOT, "ETHUSDT")).thenReturn(Optional.of(new BigDecimal("111")));
 
-        service.protectFilledEntry(ACCOUNT, entry, new BigDecimal("100"), AT);
+        protection.protectFilledEntry(ACCOUNT, entry, new BigDecimal("100"), AT);
 
         verify(spotLists)
                 .protect(
@@ -164,7 +167,7 @@ class PaperPlanServiceImplTest {
         held("2", "2");
         when(market.currentLastPrice(MarketType.SPOT, "ETHUSDT")).thenReturn(Optional.empty());
 
-        service.protectFilledEntry(ACCOUNT, entry, new BigDecimal("94"), AT);
+        protection.protectFilledEntry(ACCOUNT, entry, new BigDecimal("94"), AT);
 
         verify(spotLists, never()).protect(any(), any(), any(), any(), any(), any(), any());
         assertThat(told().stopLossReached()).isTrue();
@@ -176,12 +179,12 @@ class PaperPlanServiceImplTest {
         spotTerms(Direction.LONG, "95.005", "110");
         held("2", "2");
         when(market.currentLastPrice(MarketType.SPOT, "ETHUSDT")).thenReturn(Optional.of(new BigDecimal("100")));
-        service.protectFilledEntry(ACCOUNT, entry, new BigDecimal("100"), AT);
+        protection.protectFilledEntry(ACCOUNT, entry, new BigDecimal("100"), AT);
         assertThat(told().stopLossReached()).isFalse();
 
         spotTerms(Direction.LONG, "95", "110");
         held("2", "1");
-        service.protectFilledEntry(ACCOUNT, entry, new BigDecimal("100"), AT);
+        protection.protectFilledEntry(ACCOUNT, entry, new BigDecimal("100"), AT);
 
         verify(spotLists, never()).protect(any(), any(), any(), any(), any(), any(), any());
     }
@@ -192,7 +195,7 @@ class PaperPlanServiceImplTest {
         terms(MarketType.FUTURES, Direction.SHORT, "105", "90");
         when(margins.freshMark("ETHUSDT")).thenReturn(Optional.of(new BigDecimal("100")));
 
-        service.protectFilledEntry(ACCOUNT, entry, new BigDecimal("100"), AT);
+        protection.protectFilledEntry(ACCOUNT, entry, new BigDecimal("100"), AT);
 
         verify(futuresLists).protect(ACCOUNT, entry, new BigDecimal("90"), new BigDecimal("105"), AT);
     }
@@ -203,11 +206,11 @@ class PaperPlanServiceImplTest {
         terms(MarketType.FUTURES, Direction.LONG, "95", "110");
         when(margins.freshMark("ETHUSDT")).thenReturn(Optional.empty());
         when(market.currentLastPrice(MarketType.FUTURES, "ETHUSDT")).thenReturn(Optional.of(new BigDecimal("111")));
-        service.protectFilledEntry(ACCOUNT, entry, new BigDecimal("100"), AT);
+        protection.protectFilledEntry(ACCOUNT, entry, new BigDecimal("100"), AT);
         verify(futuresLists).protect(ACCOUNT, entry, null, new BigDecimal("95"), AT);
 
         when(market.currentLastPrice(MarketType.FUTURES, "ETHUSDT")).thenReturn(Optional.empty());
-        service.protectFilledEntry(ACCOUNT, entry, new BigDecimal("94"), AT);
+        protection.protectFilledEntry(ACCOUNT, entry, new BigDecimal("94"), AT);
         assertThat(told().stopLossReached()).isTrue();
     }
 
@@ -215,25 +218,25 @@ class PaperPlanServiceImplTest {
     void F4_nothingIsPlaced_forAnOrderThatIsNotAFilledEntryWithoutExits() {
         PaperOrder working = filled(MarketType.SPOT, OrderSide.BUY);
         when(working.isOpen()).thenReturn(true);
-        service.protectFilledEntry(ACCOUNT, working, BigDecimal.ONE, AT);
+        protection.protectFilledEntry(ACCOUNT, working, BigDecimal.ONE, AT);
 
         PaperOrder noPlan = filled(MarketType.SPOT, OrderSide.BUY);
         when(noPlan.getPlanId()).thenReturn(null);
-        service.protectFilledEntry(ACCOUNT, noPlan, BigDecimal.ONE, AT);
+        protection.protectFilledEntry(ACCOUNT, noPlan, BigDecimal.ONE, AT);
 
         PaperOrder sale = filled(MarketType.SPOT, OrderSide.SELL);
         spotTerms(Direction.LONG, "95", "110");
-        service.protectFilledEntry(ACCOUNT, sale, BigDecimal.ONE, AT);
+        protection.protectFilledEntry(ACCOUNT, sale, BigDecimal.ONE, AT);
 
         PaperOrder entry = filled(MarketType.SPOT, OrderSide.BUY);
         PaperOrder exit = mock(PaperOrder.class);
         when(exit.getOrderStatus()).thenReturn(OrderStatus.PENDING_NEW);
         when(exit.getSide()).thenReturn(OrderSide.SELL);
         when(orders.findByPlanIdOrderByCreatedAtAsc(PLAN)).thenReturn(List.of(exit));
-        service.protectFilledEntry(ACCOUNT, entry, BigDecimal.ONE, AT);
+        protection.protectFilledEntry(ACCOUNT, entry, BigDecimal.ONE, AT);
 
         when(plans.terms(PLAN)).thenReturn(Optional.empty());
-        service.protectFilledEntry(ACCOUNT, entry, BigDecimal.ONE, AT);
+        protection.protectFilledEntry(ACCOUNT, entry, BigDecimal.ONE, AT);
 
         verifyNoInteractions(spotLists, futuresLists, events);
     }

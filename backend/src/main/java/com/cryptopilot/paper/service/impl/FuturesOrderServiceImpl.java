@@ -57,7 +57,6 @@ import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -136,8 +135,8 @@ public class FuturesOrderServiceImpl implements FuturesOrderService {
     private final PaperUserFeed feed;
     private final EntityManager entityManager;
     private final Clock clock;
-    /** Protects a plan's partly filled entry that ended (RF-33, F4); provided, as it places orders through here. */
-    private final ObjectProvider<PaperPlanServiceImpl> planOrders;
+    /** Protects a plan's partly filled entry that ended (RF-33, F4). */
+    private final PlanEntryProtection entryProtection;
 
     @Override
     @Transactional
@@ -389,7 +388,7 @@ public class FuturesOrderServiceImpl implements FuturesOrderService {
         feed.futuresOrder(account, order);
         events.publishEvent(new PaperOrderCanceled(order.getId()));
         tpSl.settle(account, order, at);
-        planOrders.getObject().entryEnded(account, order, at);
+        entryProtection.entryEnded(account, order, at);
         return true;
     }
 
@@ -722,7 +721,7 @@ public class FuturesOrderServiceImpl implements FuturesOrderService {
         feed.futuresOrder(account, order);
         events.publishEvent(new PaperOrderCanceled(order.getId()));
         tpSl.settle(account, order, at);
-        planOrders.getObject().entryEnded(account, order, at);
+        entryProtection.entryEnded(account, order, at);
     }
 
     /**

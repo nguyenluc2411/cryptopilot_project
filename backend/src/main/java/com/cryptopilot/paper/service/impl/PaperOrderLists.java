@@ -48,7 +48,6 @@ import java.util.Optional;
 import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -130,8 +129,8 @@ public class PaperOrderLists {
     private final PaperOrderListRepository lists;
     private final PaperWallets wallets;
     private final SpotArrival arrival;
-    /** Protects a plan's partly filled entry that ended (RF-33, F4); provided, as it places orders through here. */
-    private final ObjectProvider<PaperPlanServiceImpl> planOrders;
+    /** Protects a plan's partly filled entry that ended (RF-33, F4). */
+    private final PlanEntryProtection entryProtection;
 
     private final SpotStopTrigger stopTrigger;
     private final PaperUserFeed feed;
@@ -410,7 +409,7 @@ public class PaperOrderLists {
         }
         refresh(list);
         // Once the whole group ended, so its pending exits no longer count as the entry's protection (F4).
-        ended.forEach(leg -> planOrders.getObject().entryEnded(account, leg, at));
+        ended.forEach(leg -> entryProtection.entryEnded(account, leg, at));
     }
 
     /** The group as the client sees it, its orders the working one first, then the take profit and the stop. */
