@@ -286,14 +286,16 @@ public class PaperFillJournal {
 
     /**
      * {@code amount} of the fill's quote coin in USDT (F7). A fill has already happened on the wallet, so a missing
-     * rate never stops it: the journal's USDT column gets 0, never an amount in another coin, and a warning names
-     * what was left out.
+     * rate never stops it: the journal's USDT column gets 0, never an amount in another coin, and a warning tagged
+     * {@code USDT_RATE_MISSING} names the user, pair, order and amount, so such a 0 can be told from a real one in the
+     * logs. Marking the record itself would need a column (a known gap, left for a later migration).
      */
     private static BigDecimal filledInUsdt(BigDecimal amount, PaperSpotFilled fill, String what) {
         if (fill.quoteUsdtRate() == null) {
             log.warn(
-                    "RF-35 no USDT rate for the quote of pair {} at Spot order {}: its {} of {} in the quote coin is"
-                            + " written as 0 USDT",
+                    "RF-35 USDT_RATE_MISSING user {} pair {} Spot order {}: its {} of {} in the quote coin is"
+                            + " written as 0 USDT, not a real result",
+                    fill.userId(),
                     fill.pairId(),
                     fill.orderId(),
                     what,
