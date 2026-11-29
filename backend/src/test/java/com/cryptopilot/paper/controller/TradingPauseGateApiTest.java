@@ -71,6 +71,7 @@ class TradingPauseGateApiTest {
     private static final Set<MarketType> SPOT = EnumSet.of(MarketType.SPOT);
     private static final Set<MarketType> FUTURES_ONLY = EnumSet.of(MarketType.FUTURES);
     private static final Set<MarketType> NEVER = EnumSet.noneOf(MarketType.class);
+    private static final Set<MarketType> BOTH = EnumSet.allOf(MarketType.class);
 
     @Autowired
     private MockMvc mvc;
@@ -183,15 +184,8 @@ class TradingPauseGateApiTest {
                         {"asset": "USDT", "from": "FUTURES", "amount": 1}""", FUTURES_ONLY),
                 new Call("transfer into Futures", "POST", PAPER + "/transfers", Map.of(), """
                         {"asset": "USDT", "from": "SPOT", "amount": 1}""", NEVER),
-                // A reset values its wallet at the market's prices (D-86, Q-T5 revised).
-                new Call("reset the Spot wallet", "POST", PAPER + "/wallets/SPOT/reset", Map.of(), null, SPOT),
-                new Call(
-                        "reset the Futures wallet",
-                        "POST",
-                        PAPER + "/wallets/FUTURES/reset",
-                        Map.of(),
-                        null,
-                        FUTURES_ONLY),
+                // A reset values both wallets at the markets' prices: either market's pause refuses it (D-86).
+                new Call("reset both wallets", "POST", PAPER + "/resets", Map.of(), null, BOTH),
                 // Reads that need no gate
                 new Call("futures order form warnings", "POST", FUTURES + "/order/warnings", Map.of(), """
                         {"symbol": "{symbol}", "side": "BUY", "type": "LIMIT", "timeInForce": "GTC", "price": "90",
