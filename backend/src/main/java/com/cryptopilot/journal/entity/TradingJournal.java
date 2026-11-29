@@ -144,6 +144,14 @@ public class TradingJournal extends BaseEntity {
     @Column(name = "funding_incomplete", nullable = false, insertable = false, updatable = false)
     private boolean fundingIncomplete;
 
+    /**
+     * Whether the record is no trade of the Trader's and stays out of the performance figures and the learning data:
+     * V79 set it on the OPEN records the old plan engine left, which it closed at their entry price. Only a migration
+     * writes it.
+     */
+    @Column(name = "excluded_from_stats", nullable = false, insertable = false, updatable = false)
+    private boolean excludedFromStats;
+
     /** The stop loss at the fill; never changed, whatever the Trader does to the current one (V37, D-124). */
     @Column(name = "original_stop_loss_price", precision = 28, scale = 12, updatable = false)
     private BigDecimal originalStopLoss;

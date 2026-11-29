@@ -25,7 +25,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 /**
  * V79 run over rows the plans' own engine left at V78 (PR #120, F2): an ACTIVE plan that never placed a paper order is
  * CANCELLED, so ACTIVE_PLAN_MAX no longer counts it, and an OPEN SIMULATED record with no paper link is closed MANUAL
- * at its entry price. A record with a paper link stays OPEN.
+ * at its entry price and left out of the figures; a record the old engine closed on its own keeps counting.
  *
  * <p>Runs in a database of its own on the shared container, migrated to V78 first.
  *
@@ -114,7 +114,8 @@ class PreOneEngineRowsMigrationTest {
         flyway("latest").migrate();
 
         Map<String, Object> closed = jdbc.sql("""
-                        select trade_status, close_reason, exit_price, exit_time, realized_pnl, fee_amount
+                        select trade_status, close_reason, exit_price, exit_time, realized_pnl, fee_amount,
+                               excluded_from_stats
                           from trading_journal where journal_id = ?""").param(record).query().singleRow();
         assertThat(closed.get("trade_status")).isEqualTo("CLOSED");
         assertThat(closed.get("close_reason")).isEqualTo("MANUAL");
@@ -122,6 +123,35 @@ class PreOneEngineRowsMigrationTest {
         assertThat(closed.get("exit_time")).isNotNull();
         assertThat((BigDecimal) closed.get("realized_pnl")).isZero();
         assertThat((BigDecimal) closed.get("fee_amount")).isEqualByComparingTo("0.1");
+        assertThat(closed.get("excluded_from_stats"))
+                .as("no trade of the Trader's: left out of the figures")
+                .isEqualTo(true);
+    }
+
+    /** PR #120 review (3): a record the old engine closed on its own is a real trade and keeps counting. */
+    @Test
+    void F2_anOldClosedRecord_staysInTheFigures() {
+        UUID plan = insertPlan("EXECUTED");
+        UUID record = UUID.randomUUID();
+        jdbc.sql("""
+                        insert into trading_journal (journal_id, user_id, pair_id, plan_id, market_type, direction,
+                                                     entry_price, entry_time, quantity, entry_liquidity,
+                                                     entry_fee_amount, source, trade_status, exit_price, exit_time,
+                                                     close_reason, realized_pnl, fee_amount, created_at, updated_at,
+                                                     version)
+                        values (?, ?, ?, ?, 'SPOT', 'LONG', 100, ?, 1, 'TAKER', 0.1, 'SIMULATED', 'CLOSED', 110, ?,
+                                'TAKE_PROFIT', 10, 0.2, ?, ?, 0)""").params(record, SEEDED_ACCOUNT, pair, plan, AT, AT, AT, AT).update();
+
+        flyway("latest").migrate();
+
+        Map<String, Object> kept = jdbc.sql(
+                        "select trade_status, realized_pnl, excluded_from_stats from trading_journal where journal_id = ?")
+                .param(record)
+                .query()
+                .singleRow();
+        assertThat(kept.get("trade_status")).isEqualTo("CLOSED");
+        assertThat((BigDecimal) kept.get("realized_pnl")).isEqualByComparingTo("10");
+        assertThat(kept.get("excluded_from_stats")).isEqualTo(false);
     }
 
     private Flyway flyway(String target) {

@@ -238,11 +238,15 @@ public interface TradingJournalRepository extends Repository<TradingJournal, UUI
             nativeQuery = true)
     int deleteManual(UUID id, UUID userId);
 
-    /** The user's CLOSED SIMULATED records, the latest exit first (BR-70). */
+    /**
+     * The user's CLOSED SIMULATED records, the latest exit first (BR-70); a record V79 closed for the old engine is no
+     * trade and is left out.
+     */
     @Transactional(readOnly = true)
     @Query("select j from TradingJournal j where j.userId = :userId"
             + " and j.status = com.cryptopilot.trading.model.enums.PositionStatus.CLOSED"
             + " and j.source = com.cryptopilot.journal.model.enums.TradeSource.SIMULATED"
+            + " and j.excludedFromStats = false"
             + " order by j.exitTime desc, j.id desc")
     List<TradingJournal> findLatestClosedSimulated(UUID userId, Limit limit);
 

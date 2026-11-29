@@ -192,7 +192,8 @@ public class PerformanceQueryRepository {
                            coalesce(original_take_profit_price, take_profit_price) as target_level,
                            coalesce(planned_entry_price, entry_price) as plan_entry
                       from trading_journal
-                     where trade_status = 'CLOSED' and realized_pnl is not null and %s
+                     where trade_status = 'CLOSED' and realized_pnl is not null and not excluded_from_stats
+                       and %s
                 ), risked as (
                     select *,
                            nullif(coalesce(risk_amount, abs(entry_price - stop_level) * quantity), 0) as risk

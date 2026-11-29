@@ -662,6 +662,7 @@ trading_journal,entry_fee_amount,numeric,28,8,YES
 trading_journal,entry_liquidity,character varying,,,YES
 trading_journal,entry_price,numeric,28,12,NO
 trading_journal,entry_time,timestamp with time zone,,,NO
+trading_journal,excluded_from_stats,boolean,,,NO
 trading_journal,exit_fee_amount,numeric,28,8,NO
 trading_journal,exit_notional,numeric,28,12,NO
 trading_journal,exit_price,numeric,28,12,YES
