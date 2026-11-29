@@ -337,6 +337,27 @@ class PaperWalletResetApiTest {
         assertNothingReset(trader);
     }
 
+    /**
+     * PR #120 review (6): a PRO granted without a payment has no paid period to count resets in; the refusal says so
+     * rather than "PRO has no reset; PRO has", and nothing changes.
+     */
+    @Test
+    void Q_T5_aPaidTierWithoutAPayment_isToldItHasNoPaidPeriod() throws Exception {
+        UUID trader = traderWithAccount(PlanTier.PRO);
+        sql.sql("update subscription_order set paid_at = null, order_status = 'PENDING' where user_id = ?")
+                .param(trader)
+                .update();
+        transfer(trader, "SPOT", "100");
+
+        as(trader, post(RESETS))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PAPER_RESET_NO_PAID_PERIOD"))
+                .andExpect(jsonPath("$.messageArgs[0]").value("PRO"));
+
+        assertThat(balance(trader, "SPOT", "USDT")).isEqualByComparingTo("9900");
+        assertNothingReset(trader);
+    }
+
     /** A payment (a renewal or an upgrade) begins a new paid period: its resets count from zero again. */
     @Test
     void Q_T5_aRenewal_startsTheCountAgain() throws Exception {

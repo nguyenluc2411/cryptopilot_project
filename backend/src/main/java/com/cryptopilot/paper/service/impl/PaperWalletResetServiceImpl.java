@@ -111,6 +111,14 @@ class PaperWalletResetServiceImpl implements PaperWalletResetService {
         PaperAccount account =
                 accounts.findByUserId(userId).orElseThrow(() -> new ResourceNotFoundException("PaperAccount", userId));
         Quota quota = quotaOf(userId);
+        if (quota.periodStart() == null && limits.allowed(quota.tier()) > 0) {
+            // A paid tier held without a payment (granted by an administrator): no paid period to count resets in.
+            throw new BusinessException(
+                    ErrorCode.PAPER_RESET_NO_PAID_PERIOD,
+                    quota.tier() + " counts its demo wallet resets per paid period from its payment, and this"
+                            + " subscription has none",
+                    quota.tier().name());
+        }
         if (quota.allowed() == 0) {
             throw new BusinessException(
                     ErrorCode.PLAN_FEATURE_NOT_INCLUDED,
@@ -166,9 +174,7 @@ class PaperWalletResetServiceImpl implements PaperWalletResetService {
     /** Refuses while the wallet has a working order or, for Futures, an open position. */
     private void requireNothingWorking(UUID userId, WalletType wallet) {
         MarketType market = wallet == WalletType.SPOT ? MarketType.SPOT : MarketType.FUTURES;
-        int working = orders.findByUserIdAndMarketTypeAndOrderStatusInOrderByCreatedAtDescIdDesc(
-                        userId, market, PaperPlanServiceImpl.LIVE)
-                .size();
+        long working = orders.countByUserIdAndMarketTypeAndOrderStatusIn(userId, market, PaperPlanServiceImpl.LIVE);
         if (working > 0) {
             throw new BusinessException(
                     ErrorCode.PAPER_RESET_OPEN_ORDERS,
@@ -177,9 +183,7 @@ class PaperWalletResetServiceImpl implements PaperWalletResetService {
                     String.valueOf(working));
         }
         if (wallet == WalletType.FUTURES) {
-            int open = positions
-                    .findByUserIdAndPositionStatus(userId, PositionStatus.OPEN)
-                    .size();
+            long open = positions.countByUserIdAndPositionStatus(userId, PositionStatus.OPEN);
             if (open > 0) {
                 throw new BusinessException(
                         ErrorCode.PAPER_RESET_OPEN_POSITIONS,

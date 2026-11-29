@@ -205,6 +205,10 @@ public interface PaperOrderRepository extends Repository<PaperOrder, UUID> {
     List<PaperOrder> findByIdIn(Collection<UUID> ids);
 
     /** How many of the account's orders of one pair on one market are in these statuses. */
+    /** How many of the user's orders on the market are in one of {@code statuses}: a wallet's working orders. */
+    long countByUserIdAndMarketTypeAndOrderStatusIn(
+            UUID userId, MarketType marketType, Collection<OrderStatus> statuses);
+
     long countByUserIdAndPairIdAndMarketTypeAndOrderStatusIn(
             UUID userId, UUID pairId, MarketType marketType, Collection<OrderStatus> statuses);
 

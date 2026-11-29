@@ -19,7 +19,8 @@ public interface PaperWalletResetService {
      * @throws com.cryptopilot.common.exception.ResourceNotFoundException MSG41 when the account is not opened
      * @throws com.cryptopilot.common.exception.BusinessException {@code PLAN_FEATURE_NOT_INCLUDED} (MSG29) on a tier
      *     without resets, {@code PAPER_RESET_LIMIT_REACHED} (MSG27) once the period's resets are used,
-     *     {@code PAPER_RESET_OPEN_ORDERS} while either wallet has a working order, {@code PAPER_RESET_OPEN_POSITIONS}
+     *     {@code PAPER_RESET_NO_PAID_PERIOD} on a paid tier held without a payment, {@code PAPER_RESET_OPEN_ORDERS}
+     *     while either wallet has a working order, {@code PAPER_RESET_OPEN_POSITIONS}
      *     while the Futures wallet has an open position; the market pause of D-159 for either market
      */
     WalletResetResponse reset(UUID userId);

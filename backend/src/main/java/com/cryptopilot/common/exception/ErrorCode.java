@@ -342,6 +342,13 @@ public enum ErrorCode {
     PAPER_RESET_LIMIT_REACHED(HttpStatus.CONFLICT, "MSG27"),
 
     /**
+     * The tier allows demo wallet resets but the subscription has no payment (an administrator granted it), so there
+     * is no paid period to count them in (D-86, Q-T5 revised). SRS 5.3 has no text for this; 409, borrowing MSG43 like
+     * the other refusals of a state; the message argument carries the tier.
+     */
+    PAPER_RESET_NO_PAID_PERIOD(HttpStatus.CONFLICT, "MSG43"),
+
+    /**
      * The paper order has finished (filled, cancelled or expired), so it cannot be cancelled (TR-02). SRS 5.3 has no
      * text for this, so it borrows MSG43 like {@link #TRADING_PLAN_STATUS_TRANSITION_INVALID} (A-38). 409: the request
      * is valid and the order's current status refuses it; the response's message argument is that status.
