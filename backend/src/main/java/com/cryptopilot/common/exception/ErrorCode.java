@@ -343,10 +343,10 @@ public enum ErrorCode {
 
     /**
      * The tier allows demo wallet resets but the subscription has no payment (an administrator granted it), so there
-     * is no paid period to count them in (D-86, Q-T5 revised). SRS 5.3 has no text for this; 409, borrowing MSG43 like
-     * the other refusals of a state; the message argument carries the tier.
+     * is no paid period to count them in (D-86, Q-T5 revised). 409 with MSG65 (SRS 5.3); the message argument carries
+     * the tier.
      */
-    PAPER_RESET_NO_PAID_PERIOD(HttpStatus.CONFLICT, "MSG43"),
+    PAPER_RESET_NO_PAID_PERIOD(HttpStatus.CONFLICT, "MSG65"),
 
     /**
      * The paper order has finished (filled, cancelled or expired), so it cannot be cancelled (TR-02). SRS 5.3 has no

@@ -352,6 +352,7 @@ class PaperWalletResetApiTest {
         as(trader, post(RESETS))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("PAPER_RESET_NO_PAID_PERIOD"))
+                .andExpect(jsonPath("$.messageCode").value("MSG65"))
                 .andExpect(jsonPath("$.messageArgs[0]").value("PRO"));
 
         assertThat(balance(trader, "SPOT", "USDT")).isEqualByComparingTo("9900");

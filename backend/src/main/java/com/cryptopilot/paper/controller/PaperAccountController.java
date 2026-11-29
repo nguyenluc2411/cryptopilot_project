@@ -100,7 +100,7 @@ public class PaperAccountController {
             description = "PAPER_RESET_OPEN_ORDERS or PAPER_RESET_OPEN_POSITIONS (MSG43, the first argument names the"
                     + " wallet): cancel the working orders of either wallet or close the Futures positions first, and"
                     + " neither wallet changes; PAPER_RESET_LIMIT_REACHED (MSG27): the period's resets are used;"
-                    + " PAPER_RESET_NO_PAID_PERIOD (MSG43): the paid tier was granted without a payment, so it has no"
+                    + " PAPER_RESET_NO_PAID_PERIOD (MSG65): the paid tier was granted without a payment, so it has no"
                     + " paid period to count resets in")
     @ApiResponse(
             responseCode = "503",
