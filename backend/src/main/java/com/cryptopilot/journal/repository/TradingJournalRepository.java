@@ -25,7 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
 public interface TradingJournalRepository extends Repository<TradingJournal, UUID> {
 
     /** The rows of {@link #search}, for its page and its count; a result only ever matches a CLOSED row (BR-42). */
-    String SEARCHED_ROWS = " from trading_journal where user_id = :userId and trade_status in (:statuses)"
+    String SEARCHED_ROWS = " from trading_journal where user_id = :userId and not excluded_from_stats"
+            + " and trade_status in (:statuses)"
             + " and market_type in (:markets) and source in (:sources)"
             + " and entry_time >= :from and entry_time < :to"
             + " and (:anyPair = true or pair_id = :pairId)"

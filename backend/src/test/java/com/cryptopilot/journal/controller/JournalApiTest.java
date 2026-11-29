@@ -115,6 +115,32 @@ class JournalApiTest {
                 .andExpect(jsonPath("$.items[1].provisional").value(false));
     }
 
+    /**
+     * PR #120 review round 2: a record V80 marked (closed by V79 for the old plan engine) is no trade of the Trader's:
+     * the list, its page count and the figures leave it out; opened by its id it still answers, as before.
+     */
+    @Test
+    void list_leavesOutARecordExcludedFromTheFigures_whichStillOpensByItsId() throws Exception {
+        UUID trader = account(UserRole.TRADER);
+        UUID kept = closedSpot(trader, btc, plan(trader, btc), T0);
+        UUID excluded = closedSpot(trader, eth, plan(trader, eth), T0.plusSeconds(60));
+        sql.sql("update trading_journal set excluded_from_stats = true where journal_id = ?")
+                .param(excluded)
+                .update();
+
+        as(trader, JOURNAL)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(kept.toString()));
+        as(trader, JOURNAL + "/performance/summary?source=ALL")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.trades").value(1));
+        as(trader, JOURNAL + "/" + excluded)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(excluded.toString()));
+    }
+
     @Test
     void list_marksTheNetPnlProvisional_whileTheFundingIsIncomplete() throws Exception {
         UUID trader = account(UserRole.TRADER);
