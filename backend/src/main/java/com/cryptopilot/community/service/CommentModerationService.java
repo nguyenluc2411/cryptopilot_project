@@ -28,7 +28,7 @@ public interface CommentModerationService {
      * WARN_USER or BAN_USER.
      *
      * @throws com.cryptopilot.common.exception.BusinessException MSG01 for HIDE_POST or REMOVE_POST, MSG41 when the
-     *     comment has no open report, MSG39 when BAN_USER names an administrator's comment
+     *     comment has no open report, MSG62 when BAN_USER names an administrator's comment
      */
     CommentModerationDecisionResponse decide(UUID moderator, UUID commentId, ModerationDecisionRequest request);
 

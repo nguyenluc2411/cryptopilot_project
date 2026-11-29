@@ -332,6 +332,7 @@ class BillingApiTest {
         mvc.perform(createOrder(token, "PREMIUM_MONTHLY", "SEPAY"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("ORDER_ALREADY_PENDING"))
+                .andExpect(jsonPath("$.messageCode").value("MSG61"))
                 .andExpect(jsonPath("$.messageArgs[0]").value(first));
         assertThat(sql.sql("select count(*) from subscription_order where user_id = ?")
                         .param(trader)

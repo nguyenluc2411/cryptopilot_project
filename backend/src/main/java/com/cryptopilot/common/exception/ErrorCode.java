@@ -89,15 +89,13 @@ public enum ErrorCode {
     EMAIL_ALREADY_VERIFIED(HttpStatus.CONFLICT, "MSG07"),
 
     /**
-     * An administrator's status change does not exist in the account lifecycle — unlocking an
-     * account that is not locked, or any action on a banned one (BR-05, BR-06).
-     *
-     * <p>SRS section 5.3 has no error text for this. MSG39 is the only message whose context is an
-     * administrator changing an account status, and it is written as a confirmation prompt rather
-     * than a refusal, so it is named here as the nearest existing message while the alignment item
-     * that asks for a proper one is open.
+     * An administrator's status change does not exist in the account lifecycle, or targets one's own account or the
+     * last active administrator (BR-05, BR-06). SRS Appendix A MSG64.
      */
-    ACCOUNT_STATUS_TRANSITION_INVALID(HttpStatus.CONFLICT, "MSG39"),
+    ACCOUNT_STATUS_TRANSITION_INVALID(HttpStatus.CONFLICT, "MSG64"),
+
+    /** A BAN_USER moderation decision names an administrator's post or comment (BR-58). SRS Appendix A MSG62. */
+    MODERATION_BAN_ADMIN_REFUSED(HttpStatus.CONFLICT, "MSG62"),
 
     /**
      * A single-use token was presented after it had been used or after it expired (BR-01, BR-04).
@@ -663,19 +661,16 @@ public enum ErrorCode {
     ORDER_NOT_AWAITING_HANDLING(HttpStatus.CONFLICT, "MSG43"),
 
     /**
-     * The Trader already has an order awaiting payment that its gateway would not cancel, e.g. a card payment under
-     * way: one PENDING order per Trader (D-147). Borrows MSG43 (A-38); messageArgs is the order code. 409: finish or
-     * wait out that order first.
+     * The Trader already has a PENDING order, so a new one is refused; the old one is not cancelled. messageArgs is the
+     * order code. SRS Appendix A MSG61; BR-54.
      */
-    ORDER_ALREADY_PENDING(HttpStatus.CONFLICT, "MSG43"),
+    ORDER_ALREADY_PENDING(HttpStatus.CONFLICT, "MSG61"),
 
     /**
-     * Trading on the market is paused because its exchange data is lost, being caught up on, or under maintenance
-     * (D-159): nothing that changes an order, a position or a wallet of that market is taken until it is open again.
-     * The body names the market, its state and since when. 503: the same request succeeds once trading reopens. A new
-     * message id, MSG57, until the SRS gives it a text.
+     * Trading on the market is paused (D-159); the body names the market, its state and since when. 503: the same
+     * request succeeds once trading reopens. SRS Appendix A MSG63.
      */
-    TRADING_PAUSED(HttpStatus.SERVICE_UNAVAILABLE, "MSG57"),
+    TRADING_PAUSED(HttpStatus.SERVICE_UNAVAILABLE, "MSG63"),
 
     /**
      * The chart layout already holds the most drawings allowed (D-149). Borrows MSG43 (A-38); messageArgs is the

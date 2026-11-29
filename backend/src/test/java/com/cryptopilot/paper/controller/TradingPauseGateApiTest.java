@@ -52,7 +52,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 
 /**
  * M1, the gate of a paused market (D-159): every request that changes a paper order, position or wallet of a market is
- * refused with {@code TRADING_PAUSED} (503, MSG57, naming the market) while that market is closed, cancels and amends
+ * refused with {@code TRADING_PAUSED} (503, MSG63, naming the market) while that market is closed, cancels and amends
  * included, before the order or the position is even looked up; the same request is never refused for the other
  * market's pause; and the few requests that need no price (a transfer into Futures, the risk warnings of an order form)
  * pass whichever market is closed.
@@ -265,7 +265,7 @@ class TradingPauseGateApiTest {
                         .isEqualTo(503);
                 String body = refused.getResponse().getContentAsString();
                 assertThat((String) JsonPath.read(body, "$.code")).isEqualTo("TRADING_PAUSED");
-                assertThat((String) JsonPath.read(body, "$.messageCode")).isEqualTo("MSG57");
+                assertThat((String) JsonPath.read(body, "$.messageCode")).isEqualTo("MSG63");
                 assertThat((String) JsonPath.read(body, "$.market")).isEqualTo(market.name());
                 assertThat((String) JsonPath.read(body, "$.state")).isEqualTo("MAINTENANCE");
             } finally {
