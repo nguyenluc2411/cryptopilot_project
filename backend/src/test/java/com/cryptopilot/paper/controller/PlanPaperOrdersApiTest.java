@@ -90,6 +90,7 @@ class PlanPaperOrdersApiTest {
     private final List<String> preStoredCoins = new ArrayList<>();
     private UUID pair;
     private String symbol;
+    private UUID otherPair;
 
     @BeforeEach
     void insertPair() {
@@ -141,6 +142,14 @@ class PlanPaperOrdersApiTest {
         sql.sql("delete from order_matching_watermark where pair_id = ?")
                 .param(pair)
                 .update();
+        if (otherPair != null) {
+            UUID otherBase = sql.sql("select base_coin_id from crypto_pair where pair_id = ?")
+                    .param(otherPair)
+                    .query(UUID.class)
+                    .single();
+            new MarketTestData(sql, Instant.now()).remove(otherPair);
+            sql.sql("delete from coin where coin_id = ?").param(otherBase).update();
+        }
         UUID base = sql.sql("select base_coin_id from crypto_pair where pair_id = ?")
                 .param(pair)
                 .query(UUID.class)
@@ -456,6 +465,304 @@ class PlanPaperOrdersApiTest {
         await().atMost(Duration.ofSeconds(10)).until(() -> closedNotices(trader) == 1);
     }
 
+    /**
+     * F1, BR-35: a quantity whose fee leaves coin off the step (0.3417 bought, 0.3413583 held at a step of 0.0001).
+     * The take profit sells what the step allows; the record, with less than one step left, closes as a take profit and
+     * MSG23 is sent once.
+     */
+    @Test
+    void F1_aRestBelowTheStep_closesTheRecordOnTheTakeProfit_andSendsMsg23Once() throws Exception {
+        sql.sql("update crypto_pair set spot_step_size = 0.0001 where pair_id = ?")
+                .param(pair)
+                .update();
+        UUID trader = traderWithAccount();
+        sql.sql("update user_profile set default_capital = 170.85 where user_id = ?")
+                .param(trader)
+                .update();
+        spotLast("100");
+        UUID plan = executedSpotMarket(trader);
+        assertThat(spot(trader, base())).as("0.3417 less its 0.1 % fee").isEqualByComparingTo("0.3413583");
+
+        tradeAt(MarketType.SPOT, "110.01");
+
+        await().atMost(Duration.ofSeconds(10)).until(() -> "CLOSED".equals(recordStatus(plan)));
+        assertThat(sql.sql("select close_reason from trading_journal where plan_id = ?")
+                        .param(plan)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("TAKE_PROFIT");
+        assertThat(spot(trader, base())).as("less than one step left").isEqualByComparingTo("0.0000583");
+        await().atMost(Duration.ofSeconds(10)).until(() -> closedNotices(trader) == 1);
+        InAppNotifications.awaitDeliveries(sql);
+        assertThat(closedNotices(trader)).isEqualTo(1);
+    }
+
+    /**
+     * F1, UC-21: closing a position that holds less than one step of the coin places no order and answers 200; the
+     * record closes as a manual close at the current price.
+     */
+    @Test
+    void F1_closingARestBelowTheStep_answers200_andClosesTheRecord() throws Exception {
+        UUID trader = traderWithAccount();
+        spotLast("100");
+        UUID plan = executedSpotMarket(trader);
+        UUID list = sql.sql("select list_id from trade_order where plan_id = ? and list_id is not null limit 1")
+                .param(plan)
+                .query(UUID.class)
+                .single();
+        as(trader, post("/api/v1/paper/order-lists/" + list + "/cancel"), null).andExpect(status().isOk());
+        // What a record of before the fix kept: coin below the step, which no order can sell.
+        sql.sql("""
+                        update wallet_balance set free_amount = 0.0005
+                         where user_id = ? and wallet_type = 'SPOT'
+                           and coin_id = (select base_coin_id from crypto_pair where pair_id = ?)""").params(trader, pair).update();
+        long ordersBefore = orderCount(trader);
+
+        String closed = body(
+                as(trader, post(PLANS + "/" + plan + "/close-position"), null).andExpect(status().isOk()));
+
+        assertThat((String) JsonPath.read(closed, "$.position.status")).isEqualTo("CLOSED");
+        assertThat((String) JsonPath.read(closed, "$.position.closeReason")).isEqualTo("MANUAL");
+        assertThat(orderCount(trader)).as("no order placed").isEqualTo(ordersBefore);
+        await().atMost(Duration.ofSeconds(10)).until(() -> closedNotices(trader) == 1);
+    }
+
+    /**
+     * F2: a demo order's buy, then a plan's buy of the same pair. The plan's take profit closes the plan's record and
+     * leaves the demo order's record open.
+     */
+    @Test
+    void F2_aPlansTakeProfit_closesThePlansRecord_notTheDemoOne() throws Exception {
+        UUID trader = traderWithAccount();
+        spotLast("100");
+        demoSpotOrder(trader, "BUY", "1");
+        UUID plan = executedSpotMarket(trader);
+
+        tradeAt(MarketType.SPOT, "110.01");
+
+        await().atMost(Duration.ofSeconds(10)).until(() -> "CLOSED".equals(recordStatus(plan)));
+        assertThat(sql.sql("select close_reason from trading_journal where plan_id = ?")
+                        .param(plan)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("TAKE_PROFIT");
+        assertThat(demoRecords(trader)).as("the demo order's record untouched").containsExactly("OPEN 0");
+    }
+
+    /** F2: with a plan's record older than a demo order's, a manual sale closes the demo order's record first. */
+    @Test
+    void F2_aManualSale_closesTheDemoRecordFirst() throws Exception {
+        UUID trader = traderWithAccount();
+        spotLast("100");
+        UUID plan = executedSpotMarket(trader);
+        demoSpotOrder(trader, "BUY", "1");
+
+        demoSpotOrder(trader, "SELL", "0.999");
+
+        assertThat(demoRecords(trader)).containsExactly("CLOSED 0.999");
+        assertThat(recordStatus(plan)).isEqualTo("OPEN");
+        assertThat(sql.sql("select exit_quantity from trading_journal where plan_id = ?")
+                        .param(plan)
+                        .query(BigDecimal.class)
+                        .single())
+                .isZero();
+    }
+
+    /** F3 (a): an open paper position on the symbol refuses a Futures plan (MSG58); nothing of the plan is stored. */
+    @Test
+    void F3_anOpenFuturesPosition_refusesAFuturesPlan_butAnotherSymbolActivates() throws Exception {
+        UUID trader = traderWithAccount();
+        futuresLast("100");
+        futuresOrder(
+                trader,
+                "{\"symbol\": \"" + symbol + "\", \"side\": \"BUY\", \"type\": \"MARKET\"," + " \"quantity\": 0.1}");
+
+        refusedAsSymbolInUse(trader, futuresMarket());
+
+        otherFuturesPair();
+        as(trader, post(PLANS), futuresMarket(otherPair))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("EXECUTED"));
+    }
+
+    /** F3 (b): a live paper Futures order on the symbol refuses a Futures plan (MSG58). */
+    @Test
+    void F3_aLiveFuturesOrder_refusesAFuturesPlan() throws Exception {
+        UUID trader = traderWithAccount();
+        futuresLast("100");
+        futuresOrder(
+                trader,
+                "{\"symbol\": \"" + symbol + "\", \"side\": \"BUY\", \"type\": \"LIMIT\","
+                        + " \"timeInForce\": \"GTC\", \"quantity\": 0.1, \"price\": 90}");
+
+        refusedAsSymbolInUse(trader, futuresMarket());
+    }
+
+    /**
+     * F3 (c): another Futures plan of the pair, ACTIVE or EXECUTED with its position open, refuses a second one
+     * (MSG58); nothing of the second plan is stored. A second Spot plan of the pair still activates (BM04 DS-01g).
+     */
+    @Test
+    void F3_anotherFuturesPlanOfThePair_refusesASecondOne() throws Exception {
+        UUID trader = traderWithAccount();
+        futuresLast("100");
+        activePlan(trader, futuresStop());
+        refusedAsSymbolInUse(trader, futuresMarket());
+
+        UUID other = traderWithAccount();
+        as(other, post(PLANS), futuresMarket())
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("EXECUTED"));
+        refusedAsSymbolInUse(other, futuresLimit());
+
+        spotLast("105");
+        as(other, post(PLANS), spot("LIMIT", "100", true)).andExpect(status().isCreated());
+        as(other, post(PLANS), spot("LIMIT", "101", true))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
+    }
+
+    /**
+     * F4: a Spot STOP plan's entry triggers; its fill places the take profit and stop loss as an OCO of the plan, so
+     * the position is never without its stop loss.
+     */
+    @Test
+    void F4_aSpotStopEntry_getsItsTakeProfitAndStopLossWhenItFills() throws Exception {
+        UUID trader = traderWithAccount();
+        spotLast("100");
+        UUID plan = activePlan(trader, spot("STOP", "102", true));
+
+        spotLast("102.5");
+        tradeAt(MarketType.SPOT, "102.5");
+
+        await().atMost(Duration.ofSeconds(10)).until(() -> "EXECUTED".equals(planStatus(plan)));
+        assertThat(ordersOf(plan))
+                .extracting(row -> row.get("order_type") + " " + row.get("order_status"))
+                .containsExactly("STOP_LOSS FILLED", "LIMIT_MAKER NEW", "STOP_LOSS NEW");
+    }
+
+    /** F4: a Futures STOP plan's entry triggers; its fill places the closing take profit and stop loss of the plan. */
+    @Test
+    void F4_aFuturesStopEntry_getsItsTakeProfitAndStopLossWhenItFills() throws Exception {
+        UUID trader = traderWithAccount();
+        futuresLast("100");
+        UUID plan = activePlan(trader, futuresStop());
+
+        futuresLast("102.5");
+        tradeAt(MarketType.FUTURES, "102.5");
+
+        await().atMost(Duration.ofSeconds(10)).until(() -> "EXECUTED".equals(planStatus(plan)));
+        assertThat(sql.sql("""
+                        select order_type || ' ' || side || ' ' || trim(trailing '.' from trim(trailing '0' from stop_price::text))
+                          from trade_order
+                         where plan_id = ? and order_status = 'NEW' and close_position order by order_type""").param(plan).query(String.class).list())
+                .containsExactly("STOP_MARKET SELL 97", "TAKE_PROFIT_MARKET SELL 110");
+    }
+
+    /**
+     * F4: when the price has already passed the stop loss at the fill, the fill commits, no exit order is placed and
+     * the Trader is told (MSG59).
+     */
+    @Test
+    void F4_aStopLossAlreadyPassedAtTheFill_leavesTheFill_andTellsTheTrader() throws Exception {
+        UUID trader = traderWithAccount();
+        spotLast("100");
+        UUID plan = activePlan(trader, spot("STOP", "102", true));
+
+        spotLast("94");
+        tradeAt(MarketType.SPOT, "102.5");
+
+        await().atMost(Duration.ofSeconds(10)).until(() -> "EXECUTED".equals(planStatus(plan)));
+        assertThat(ordersOf(plan))
+                .extracting(row -> row.get("order_type") + " " + row.get("order_status"))
+                .containsExactly("STOP_LOSS FILLED");
+        assertThat(recordStatus(plan)).isEqualTo("OPEN");
+        await().atMost(Duration.ofSeconds(10))
+                .until(() -> sql.sql("select count(*) from notification where user_id = ? and source_key = ?")
+                                .params(trader, "PLAN_UNPROTECTED:" + plan)
+                                .query(Long.class)
+                                .single()
+                        == 1);
+    }
+
+    private void refusedAsSymbolInUse(UUID trader, String plan) throws Exception {
+        long plans = planCount(trader);
+        long orders = orderCount(trader);
+        as(trader, post(PLANS), plan)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PLAN_SYMBOL_IN_USE"));
+        assertThat(planCount(trader)).isEqualTo(plans);
+        assertThat(orderCount(trader)).isEqualTo(orders);
+    }
+
+    private UUID activePlan(UUID trader, String plan) throws Exception {
+        String created = body(as(trader, post(PLANS), plan)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("ACTIVE")));
+        return UUID.fromString(JsonPath.read(created, "$.id"));
+    }
+
+    private void demoSpotOrder(UUID trader, String side, String quantity) throws Exception {
+        as(
+                        trader,
+                        post("/api/v1/paper/orders"),
+                        "{\"pairId\": \"" + pair + "\", \"market\": \"SPOT\", \"side\": \"" + side
+                                + "\", \"type\": \"MARKET\", \"quantity\": " + quantity + "}")
+                .andExpect(status().is2xxSuccessful());
+    }
+
+    private void futuresOrder(UUID trader, String order) throws Exception {
+        as(trader, post("/api/v1/paper/futures/order"), order).andExpect(status().is2xxSuccessful());
+    }
+
+    /** The demo orders' records of the trader, as status and quantity sold. */
+    private List<String> demoRecords(UUID trader) {
+        return sql.sql("""
+                        select trade_status || ' ' || trim(trailing '.' from trim(trailing '0' from exit_quantity::text))
+                          from trading_journal where user_id = ? and plan_id is null order by entry_time""").param(trader).query(String.class).list();
+    }
+
+    private String recordStatus(UUID plan) {
+        return sql.sql("select trade_status from trading_journal where plan_id = ?")
+                .param(plan)
+                .query(String.class)
+                .single();
+    }
+
+    private String planStatus(UUID plan) {
+        return sql.sql("select plan_status from trading_plan where plan_id = ?")
+                .param(plan)
+                .query(String.class)
+                .single();
+    }
+
+    private void tradeAt(MarketType marketType, String price) {
+        paperWorker.onTrade(new MarketTrade(
+                marketType,
+                pair,
+                TICKS.incrementAndGet(),
+                new BigDecimal(price),
+                BigDecimal.ONE,
+                Instant.now().plusSeconds(1),
+                false,
+                Instant.now().plusSeconds(1)));
+    }
+
+    /** A second Futures pair, with its prices, for a plan on another symbol. */
+    private void otherFuturesPair() {
+        String other = "PQ" + Long.toString(System.nanoTime() % 1_000_000_000L) + "USDT";
+        otherPair = new MarketTestData(sql, Instant.now()).pair(other, true, true, "TRADING", "TRADING", 0);
+        sql.sql("""
+                        update crypto_pair set spot_tick_size = 0.01, spot_step_size = 0.001, spot_min_notional = 5,
+                               futures_tick_size = 0.01, futures_step_size = 0.001, futures_min_notional = 5
+                         where pair_id = ?""").param(otherPair).update();
+        sql.sql("""
+                        insert into leverage_bracket (pair_id, bracket_no, notional_floor, notional_cap, max_leverage,
+                                                      maintenance_margin_rate, maintenance_amount, updated_at)
+                        values (?, 1, 0, 50000, 125, 0.004, 0, ?)""").params(otherPair, now()).update();
+        futuresLast(other, "100");
+    }
+
     private long closedNotices(UUID trader) {
         return sql.sql("select count(*) from notification where user_id = ? and source_key like 'POSITION_CLOSED:%'")
                 .param(trader)
@@ -471,6 +778,10 @@ class PlanPaperOrdersApiTest {
     }
 
     private String futuresMarket() {
+        return futuresMarket(pair);
+    }
+
+    private static String futuresMarket(UUID pair) {
         return "{\"pairId\": \"" + pair + "\", \"market\": \"FUTURES\", \"direction\": \"LONG\","
                 + " \"entryType\": \"MARKET\", \"stopLoss\": 95, \"takeProfit\": 110,"
                 + " \"leverage\": 5, \"activate\": true}";
@@ -560,6 +871,10 @@ class PlanPaperOrdersApiTest {
     }
 
     private void futuresLast(String last) {
+        futuresLast(symbol, last);
+    }
+
+    private void futuresLast(String symbol, String last) {
         BigDecimal value = new BigDecimal(last);
         prices.record(
                 MarketType.FUTURES,

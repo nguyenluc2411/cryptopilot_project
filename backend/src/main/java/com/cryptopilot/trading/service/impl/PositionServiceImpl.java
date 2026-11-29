@@ -79,7 +79,12 @@ public class PositionServiceImpl implements PositionService {
     public TradingPlanResponse closePosition(UUID userId, UUID planId) {
         OpenTrade trade = openTrade(userId, planId);
         health.requireTrading(trade.market());
-        orderPlacer.getObject().close(userId, trade);
+        PlanOrderPlacer placer = orderPlacer.getObject();
+        if (!placer.close(userId, trade)) {
+            // Less than one step left (F1): the record closes at the current price without an order.
+            journal.closeRemainder(
+                    trade.positionId(), placer.quoteClose(userId, trade).currentPrice(), clock.instant());
+        }
         log.info("UC-21 position {} of plan {} closed by its Trader on the demo account", trade.positionId(), planId);
         return tradingPlans.get(userId, planId);
     }

@@ -23,6 +23,18 @@ public interface PlanOrderPlacer {
     void place(PlanOrderTerms terms);
 
     /**
+     * Whether the Trader's paper Futures account holds the pair: an OPEN position or an order that still works or
+     * waits. A Futures plan is refused then, as its orders would share the one-way position (RF-33).
+     */
+    boolean holdsFuturesPair(UUID userId, UUID pairId);
+
+    /**
+     * Takes the Trader's paper lock until the caller's transaction ends. A plan command takes it before it locks or
+     * writes the plan or its position, in the order {@link com.cryptopilot.common.lock.UserLock} gives (NSF-07).
+     */
+    void lockAccount(UUID userId);
+
+    /**
      * Cancels the orders of a plan that ends before its entry filled: cancelled by the Trader, expired or invalidated
      * (BR-68). Orders already done are left as they are. Joins the caller's transaction.
      */
@@ -42,8 +54,11 @@ public interface PlanOrderPlacer {
      * Closes the plan's OPEN position at the market (UC-21): its take profit and stop loss orders are cancelled, then
      * a MARKET order sells or reduces what is held. The fill closes the journal record (RF-35). Joins the caller's
      * transaction.
+     *
+     * @return whether an order was placed; {@code false} when the Spot position holds less than one step of the pair,
+     *     which no order can sell, and the caller closes the record itself
      */
-    void close(UUID userId, OpenTrade trade);
+    boolean close(UUID userId, OpenTrade trade);
 
     /**
      * Replaces the take profit and stop loss orders of the plan's OPEN position with the given levels (D-124); either

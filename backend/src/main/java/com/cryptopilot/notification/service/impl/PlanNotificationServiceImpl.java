@@ -5,6 +5,7 @@ import com.cryptopilot.notification.model.NewNotification;
 import com.cryptopilot.notification.model.enums.NotificationReference;
 import com.cryptopilot.notification.model.enums.NotificationType;
 import com.cryptopilot.notification.service.PlanNotificationService;
+import com.cryptopilot.paper.event.PlanEntryUnprotected;
 import com.cryptopilot.trading.event.PlanFilled;
 import com.cryptopilot.trading.event.PositionClosed;
 import com.cryptopilot.trading.event.SetupScoreDropped;
@@ -151,6 +152,30 @@ public class PlanNotificationServiceImpl implements PlanNotificationService {
                 NotificationReference.PLAN,
                 event.planId(),
                 "SETUP_SCORE_DROPPED:" + event.planId()));
+    }
+
+    /**
+     * MSG59 "{pair} {direction} plan entry filled, but its stop loss could not be placed: {reason}. Set the levels on
+     * the plan detail." The source key is the plan's, which fills at most once.
+     *
+     * <p>Rule: BR-35; MSG59; RF-33.
+     */
+    @Override
+    @Transactional
+    public void entryUnprotected(PlanEntryUnprotected event) {
+        writer.write(new NewNotification(
+                event.userId(),
+                NotificationType.PLAN,
+                "Position without a stop loss",
+                pair(event.symbol()) + " " + event.direction()
+                        + " plan entry filled, but its stop loss could not be placed: "
+                        + (event.stopLossReached()
+                                ? "the price had already reached it"
+                                : "the levels no longer fit the pair")
+                        + ". Set the levels on the plan detail.",
+                NotificationReference.PLAN,
+                event.planId(),
+                "PLAN_UNPROTECTED:" + event.planId()));
     }
 
     private static String pair(String symbol) {

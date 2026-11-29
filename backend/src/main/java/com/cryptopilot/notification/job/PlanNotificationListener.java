@@ -1,6 +1,7 @@
 package com.cryptopilot.notification.job;
 
 import com.cryptopilot.notification.service.PlanNotificationService;
+import com.cryptopilot.paper.event.PlanEntryUnprotected;
 import com.cryptopilot.trading.event.PlanFilled;
 import com.cryptopilot.trading.event.PositionClosed;
 import com.cryptopilot.trading.event.SetupScoreDropped;
@@ -12,7 +13,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Tells the owner of a plan what happened to it without their action: its entry filled (MSG22), cancelled by BR-59,
- * expired (MSG53) or invalidated (MSG54), filled with a dropped setup score (MSG55), or its position closed or liquidated (MSG23, MSG24). Delivered through the event publication registry after the change commits, in a
+ * expired (MSG53) or invalidated (MSG54), filled with a dropped setup score (MSG55), filled without its stop loss (MSG59), or its position closed or liquidated (MSG23, MSG24). Delivered through the event publication registry after the change commits, in a
  * transaction of its own (D-98); a failure is delivered again. Orchestration only.
  *
  * <p>Rule: BR-34, BR-35, BR-59; MSG22; D-98; NSF-15; Q-56, Q-81.
@@ -54,5 +55,10 @@ public class PlanNotificationListener {
     @ApplicationModuleListener
     public void on(SetupScoreDropped dropped) {
         notifications.setupScoreDropped(dropped);
+    }
+
+    @ApplicationModuleListener
+    public void on(PlanEntryUnprotected unprotected) {
+        notifications.entryUnprotected(unprotected);
     }
 }

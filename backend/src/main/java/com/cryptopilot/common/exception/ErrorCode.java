@@ -277,6 +277,13 @@ public enum ErrorCode {
     PLAN_ALREADY_APPLIED(HttpStatus.CONFLICT, "MSG43"),
 
     /**
+     * The Futures plan's symbol is in use on the demo account, which is one-way: a paper position or order on it is
+     * open, or another of the Trader's plans on it is ACTIVE or holds an open position (RF-33). MSG58; 409: the
+     * activation succeeds once that position or order is closed.
+     */
+    PLAN_SYMBOL_IN_USE(HttpStatus.CONFLICT, "MSG58"),
+
+    /**
      * A MARKET plan needs the pair's current last price (BR-33) and the latest-price cache has none: the price is
      * missing, older than the cache's time to live, or the cache cannot be read (NSF-03, CR-09). 503: the same request
      * succeeds once prices flow again. SRS 5.3 has no text for this, so it borrows MSG43 until A-39 is answered (D-71).

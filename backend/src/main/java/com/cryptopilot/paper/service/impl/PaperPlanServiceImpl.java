@@ -2,9 +2,13 @@ package com.cryptopilot.paper.service.impl;
 
 import com.cryptopilot.common.exception.BusinessException;
 import com.cryptopilot.common.exception.ErrorCode;
+import com.cryptopilot.common.exception.FieldValidationException;
 import com.cryptopilot.common.exception.ResourceNotFoundException;
+import com.cryptopilot.common.lock.UserLock;
 import com.cryptopilot.common.util.Rounding;
 import com.cryptopilot.market.MarketApi;
+import com.cryptopilot.market.PairCoins;
+import com.cryptopilot.market.PairFilters;
 import com.cryptopilot.market.TradablePair;
 import com.cryptopilot.market.model.enums.MarketType;
 import com.cryptopilot.paper.config.PaperOrderProperties;
@@ -21,8 +25,11 @@ import com.cryptopilot.paper.dto.response.FuturesSymbolConfigResponse;
 import com.cryptopilot.paper.dto.response.OrderListResponse;
 import com.cryptopilot.paper.dto.response.OrderResponse;
 import com.cryptopilot.paper.entity.FuturesPosition;
+import com.cryptopilot.paper.entity.PaperBalance;
 import com.cryptopilot.paper.entity.PaperOrder;
 import com.cryptopilot.paper.entity.PlanOrderScope;
+import com.cryptopilot.paper.event.PlanEntryUnprotected;
+import com.cryptopilot.paper.model.PaperAccount;
 import com.cryptopilot.paper.model.enums.MarginType;
 import com.cryptopilot.paper.model.enums.OrderListType;
 import com.cryptopilot.paper.model.enums.OrderSide;
@@ -32,6 +39,7 @@ import com.cryptopilot.paper.model.enums.TimeInForce;
 import com.cryptopilot.paper.model.enums.WalletType;
 import com.cryptopilot.paper.repository.FuturesPositionRepository;
 import com.cryptopilot.paper.repository.PaperBalanceRepository;
+import com.cryptopilot.paper.repository.PaperFillRepository;
 import com.cryptopilot.paper.repository.PaperOrderRepository;
 import com.cryptopilot.paper.service.FuturesAccountService;
 import com.cryptopilot.paper.service.FuturesAlgoService;
@@ -46,9 +54,11 @@ import com.cryptopilot.trading.model.enums.Direction;
 import com.cryptopilot.trading.model.enums.EntryType;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -56,6 +66,7 @@ import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -67,16 +78,18 @@ import org.springframework.transaction.annotation.Transactional;
  * for any order, and a refusal rolls the activation back.
  *
  * <ul>
- *   <li>Spot, MARKET entry: a MARKET buy, then the take profit and stop loss as an OCO sale of what it bought (only
- *       the stop loss when the plan has no take profit).
+ *   <li>Spot, MARKET entry: a MARKET buy; its fill places the take profit and stop loss as an OCO sale of the coin it
+ *       left (only the stop loss when the plan has no take profit), see {@link #protectFilledEntry}.
  *   <li>Spot, LIMIT entry: an OTOCO, the limit buy working and the OCO placed once it fills (an OTO with the stop loss
  *       when there is no take profit).
- *   <li>Spot, STOP entry: a STOP_LOSS buy at the entry; the levels are the Trader's to add once it fills.
+ *   <li>Spot, STOP entry: a STOP_LOSS buy at the entry; its fill places the levels as for a MARKET entry.
  *   <li>Futures: the plan's leverage and isolated margin on the pair, then a MARKET or LIMIT order with its take profit
- *       and stop loss; a STOP entry is a STOP_MARKET conditional order without them.
+ *       and stop loss; a STOP entry is a STOP_MARKET conditional order, whose fill places them.
  * </ul>
  *
  * <p>Rule: BR-33, BR-68, BR-71; D-117; RF-33.
+ * <p>Reference: Evans, E. (2003). <i>Domain-Driven Design</i>, ch. 14, context map; Cockburn, A. (2005). Hexagonal
+ * Architecture.
  */
 @Service
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
@@ -98,6 +111,13 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
     private final FuturesAccountService accounts;
     private final PaperBalanceRepository balances;
     private final FuturesPositionRepository positions;
+    private final PaperFillRepository fills;
+    private final PaperOrderLists spotLists;
+    private final FuturesOrderLists futuresLists;
+    private final FuturesMargins margins;
+    private final UserLock lock;
+    private final SpotOrderLimits limits;
+    private final ApplicationEventPublisher events;
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
@@ -124,8 +144,27 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public boolean holdsFuturesPair(UUID userId, UUID pairId) {
+        return !positions
+                        .findByUserIdAndPairIdAndPositionStatus(
+                                userId, pairId, com.cryptopilot.paper.model.enums.PositionStatus.OPEN)
+                        .isEmpty()
+                || orders.countByUserIdAndPairIdAndMarketTypeAndOrderStatusIn(userId, pairId, MarketType.FUTURES, LIVE)
+                        > 0;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockAccount(UUID userId) {
+        lock.lock(PaperAccountServiceImpl.LOCK_SCOPE, userId);
+    }
+
+    @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void cancel(UUID userId, UUID planId) {
+        // The plan's orders are read under the lock their fills hold (NSF-07).
+        lock.lock(PaperAccountServiceImpl.LOCK_SCOPE, userId);
         int cancelled = cancelLive(userId, planId);
         if (cancelled > 0) {
             log.info("RF-33 plan {} ended before its entry filled: {} order(s) cancelled", planId, cancelled);
@@ -150,27 +189,30 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
-    public void close(UUID userId, OpenTrade trade) {
+    public boolean close(UUID userId, OpenTrade trade) {
         TradablePair pair = pairOf(trade);
         // The take profit and stop loss hold the coin or would act on the position: they go first.
         cancelLive(userId, trade.planId());
-        PlanOrderScope.within(trade.planId(), () -> {
+        boolean placed = PlanOrderScope.within(trade.planId(), () -> {
             if (trade.market() == MarketType.SPOT) {
                 BigDecimal quantity = sellable(userId, trade, pair, false);
                 if (quantity.signum() <= 0) {
-                    throw new BusinessException(
-                            ErrorCode.PAPER_INSUFFICIENT_BALANCE,
-                            "plan " + trade.planId() + " holds no " + pair.symbol() + " to sell",
-                            pair.symbol());
+                    // Less than one step is left: nothing the exchange would take (F1).
+                    return false;
                 }
                 spot.place(userId, marketSell(pair, quantity));
             } else {
                 BigDecimal quantity = openPosition(userId, pair).positionAmt().abs();
                 futures.place(userId, reduceAtMarket(pair, trade.direction(), quantity));
             }
-            return null;
+            return true;
         });
-        log.info("UC-21 plan {} position closed at the market on the demo account ({})", trade.planId(), pair.symbol());
+        log.info(
+                "UC-21 plan {} position closed at the market on the demo account ({}): {}",
+                trade.planId(),
+                pair.symbol(),
+                placed ? "order placed" : "less than one step left, no order");
+        return placed;
     }
 
     @Override
@@ -210,6 +252,173 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
                         .findFirst())
                 .map(FuturesPositionRiskResponse::liquidationPrice)
                 .filter(price -> price.signum() > 0);
+    }
+
+    /**
+     * Gives a plan's entry that has just filled its take profit and stop loss when none works yet: a MARKET or STOP
+     * entry (a LIMIT entry's wait in its group). Called by both settlements in the fill's transaction, once the wallet
+     * or position changed. Every check runs first; only internal, non-transactional code places the orders, so a level
+     * no longer valid is skipped, logged and told to the Trader ({@link PlanEntryUnprotected}, MSG59) and the fill
+     * always commits. A take profit no longer valid is dropped and the stop loss placed alone.
+     *
+     * <p>Rule: BR-35, BR-71; D-117; RF-33.
+     * <p>Reference: Spring Framework Reference, Transaction Management, rollback rules.
+     *
+     * @param price the fill's price, the reference when the market has no current price
+     */
+    public void protectFilledEntry(PaperAccount account, PaperOrder entry, BigDecimal price, Instant at) {
+        UUID planId = entry.getPlanId();
+        if (planId == null || entry.isOpen() || entry.getExecutedQuantity().signum() <= 0) {
+            return;
+        }
+        PlanOrderTerms terms = plans.terms(planId).orElse(null);
+        if (terms == null || terms.stopLoss() == null || terms.market() != entry.getMarketType()) {
+            return;
+        }
+        OrderSide entrySide = terms.direction() == Direction.LONG ? OrderSide.BUY : OrderSide.SELL;
+        if (entry.getSide() != entrySide || hasExit(planId, entrySide)) {
+            return;
+        }
+        Runnable placement;
+        try {
+            placement = terms.market() == MarketType.SPOT
+                    ? spotExits(account, entry, terms, price, at)
+                    : futuresExits(account, entry, terms, price, at);
+        } catch (RuntimeException refused) {
+            boolean crossed = refused instanceof BusinessException business
+                    && business.errorCode() == ErrorCode.PAPER_ORDER_WOULD_TRIGGER;
+            log.warn(
+                    "RF-33 plan {} entry {} filled without a stop loss: {}", planId, entry.getId(), refused.toString());
+            events.publishEvent(new PlanEntryUnprotected(
+                    planId,
+                    account.userId(),
+                    terms.market(),
+                    terms.direction(),
+                    market.tradablePair(entry.getPairId(), terms.market())
+                            .map(TradablePair::symbol)
+                            .orElse(null),
+                    crossed,
+                    at));
+            return;
+        }
+        PlanOrderScope.within(planId, () -> {
+            placement.run();
+            return null;
+        });
+        log.info("RF-33 plan {} entry {} filled: its take profit and stop loss placed", planId, entry.getId());
+    }
+
+    /** Whether the plan has an order on the closing side that works or waits. */
+    private boolean hasExit(UUID planId, OrderSide entrySide) {
+        return orders.findByPlanIdOrderByCreatedAtAsc(planId).stream()
+                .anyMatch(order -> LIVE.contains(order.getOrderStatus()) && order.getSide() != entrySide);
+    }
+
+    /** The checked Spot exits of a filled buy, sized from the coin its fills left (TR-13), as a placement to run. */
+    private Runnable spotExits(
+            PaperAccount account, PaperOrder entry, PlanOrderTerms terms, BigDecimal price, Instant at) {
+        TradablePair pair = market.tradablePair(entry.getPairId(), MarketType.SPOT)
+                .orElseThrow(() -> new ResourceNotFoundException("CryptoPair", entry.getPairId()));
+        PairCoins coins = market.pairCoins(pair.pairId())
+                .orElseThrow(() -> new ResourceNotFoundException("CryptoPair", pair.pairId()));
+        BigDecimal quantity = pair.filters().floorQuantity(fills.baseHeldBy(entry.getId()));
+        BigDecimal free = balances.findByUserIdAndWalletTypeAndCoinId(
+                        account.userId(), WalletType.SPOT, coins.base().coinId())
+                .map(PaperBalance::getFreeAmount)
+                .orElse(BigDecimal.ZERO);
+        if (free.compareTo(quantity) < 0) {
+            throw new BusinessException(
+                    ErrorCode.PAPER_INSUFFICIENT_BALANCE,
+                    "only " + free + " " + pair.symbol() + " free for exits of " + quantity,
+                    pair.symbol());
+        }
+        BigDecimal reference =
+                market.currentLastPrice(MarketType.SPOT, pair.symbol()).orElse(price);
+        BigDecimal takeProfit = requireSpotExits(pair, terms, quantity, reference, true);
+        return () -> spotLists.protect(account, pair, coins, quantity, takeProfit, terms.stopLoss(), at);
+    }
+
+    /**
+     * Checks the Spot stop loss and take profit sale of {@code quantity} against the pair's filters and
+     * {@code reference}: the stop below it, the take profit above it, both on the tick and worth the minimum notional,
+     * the take profit within PERCENT_PRICE. A stop already reached is {@code PAPER_ORDER_WOULD_TRIGGER}.
+     *
+     * @param dropTakeProfit whether a take profit that fails is dropped rather than refused
+     * @return the take profit to place, or {@code null}
+     */
+    private static BigDecimal requireSpotExits(
+            TradablePair pair,
+            PlanOrderTerms terms,
+            BigDecimal quantity,
+            BigDecimal reference,
+            boolean dropTakeProfit) {
+        PairFilters filters = pair.filters();
+        BigDecimal stopLoss = terms.stopLoss();
+        if (stopLoss == null) {
+            return null;
+        }
+        SpotFilters.requirePrice(filters, stopLoss, "stopLoss");
+        if (stopLoss.compareTo(reference) >= 0) {
+            throw new BusinessException(
+                    ErrorCode.PAPER_ORDER_WOULD_TRIGGER,
+                    "stop loss " + stopLoss + " of plan " + terms.planId() + " is reached at " + reference);
+        }
+        SpotFilters.requireQuantity(filters, quantity, "quantity");
+        SpotFilters.requireNotional(filters, stopLoss.multiply(quantity), false, "quantity");
+        BigDecimal takeProfit = terms.takeProfit();
+        if (takeProfit == null) {
+            return null;
+        }
+        try {
+            SpotFilters.requirePrice(filters, takeProfit, "takeProfit");
+            if (takeProfit.compareTo(reference) <= 0) {
+                throw new FieldValidationException(
+                        "take profit " + takeProfit + " is reached at " + reference, Map.of("takeProfit", "MSG15"));
+            }
+            SpotFilters.requirePercentPrice(filters, OrderSide.SELL, takeProfit, reference, "takeProfit");
+            SpotFilters.requireNotional(filters, takeProfit.multiply(quantity), false, "quantity");
+            return takeProfit;
+        } catch (BusinessException refused) {
+            if (!dropTakeProfit) {
+                throw refused;
+            }
+            log.info("RF-33 plan {}: take profit dropped, {}", terms.planId(), refused.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * The checked Futures exits of a filled opening order, as a placement to run: closing conditional orders on the
+     * mark price, the stop loss on the losing side of the current mark (else the last price, else the fill).
+     */
+    private Runnable futuresExits(
+            PaperAccount account, PaperOrder entry, PlanOrderTerms terms, BigDecimal price, Instant at) {
+        TradablePair pair = market.tradablePair(entry.getPairId(), MarketType.FUTURES)
+                .orElseThrow(() -> new ResourceNotFoundException("CryptoPair", entry.getPairId()));
+        BigDecimal reference = margins.freshMark(pair.symbol())
+                .or(() -> market.currentLastPrice(MarketType.FUTURES, pair.symbol()))
+                .orElse(price);
+        boolean longPosition = terms.direction() == Direction.LONG;
+        BigDecimal stopLoss = terms.stopLoss();
+        SpotFilters.requirePrice(pair.filters(), stopLoss, "stopLoss");
+        int stopSide = stopLoss.compareTo(reference);
+        if (longPosition ? stopSide >= 0 : stopSide <= 0) {
+            throw new BusinessException(
+                    ErrorCode.PAPER_ORDER_WOULD_TRIGGER,
+                    "stop loss " + stopLoss + " of plan " + terms.planId() + " is reached at " + reference);
+        }
+        BigDecimal takeProfit = terms.takeProfit();
+        if (takeProfit != null) {
+            int profitSide = takeProfit.compareTo(reference);
+            boolean fits = (longPosition ? profitSide > 0 : profitSide < 0)
+                    && pair.filters().roundPrice(takeProfit).compareTo(takeProfit) == 0;
+            if (!fits) {
+                log.info("RF-33 plan {}: take profit {} dropped at {}", terms.planId(), takeProfit, reference);
+                takeProfit = null;
+            }
+        }
+        BigDecimal kept = takeProfit;
+        return () -> futuresLists.protect(account, entry, kept, stopLoss, at);
     }
 
     /**
@@ -383,7 +592,15 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
                 .findFirst();
     }
 
-    private void cancelOne(UUID userId, PaperOrder order) {
+    private void cancelOne(UUID userId, PaperOrder seen) {
+        // Read again under the lock: a cancel of an order that ended meanwhile would throw through the order
+        // service's proxy and roll the caller back (F6).
+        lock.lock(PaperAccountServiceImpl.LOCK_SCOPE, userId);
+        PaperOrder order = orders.findById(seen.getId()).orElse(null);
+        if (order == null || !stillCancellable(order)) {
+            log.info("RF-33 plan order {} ended before its cancel, skipped", seen.getId());
+            return;
+        }
         if (order.getMarketType() == MarketType.SPOT) {
             if (order.getListId() != null) {
                 spot.cancelList(userId, order.getListId());
@@ -402,6 +619,16 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
         }
     }
 
+    /** What the cancel services accept: an order that works, or for a Spot group any leg of it that works or waits. */
+    private boolean stillCancellable(PaperOrder order) {
+        if (order.getMarketType() == MarketType.SPOT && order.getListId() != null) {
+            return orders.findByPlanIdOrderByCreatedAtAsc(order.getPlanId()).stream()
+                    .filter(leg -> order.getListId().equals(leg.getListId()))
+                    .anyMatch(leg -> leg.isOpen() || leg.isPending());
+        }
+        return order.isOpen() || order.getMarketType() == MarketType.SPOT && order.isPending();
+    }
+
     private Placed spot(UUID userId, PlanOrderTerms terms, TradablePair pair) {
         BigDecimal quantity = terms.quantity();
         if (terms.entryType() == EntryType.LIMIT) {
@@ -418,9 +645,18 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
                             null)
                     : new PlaceOrderListRequest(
                             pair.pairId(), MarketType.SPOT, OrderListType.OTOCO, working, null, oco(terms, null), null);
-            return ofList(terms, pair, spot.placeList(userId, list).list());
+            return ofList(spot.placeList(userId, list).list());
         }
         boolean stop = terms.entryType() == EntryType.STOP;
+        if (stop) {
+            // Room for the take profit and stop loss its fill places (F4), as an OTOCO counts its pending orders.
+            int exits = (terms.takeProfit() == null ? 0 : 1) + (terms.stopLoss() == null ? 0 : 1);
+            int stops = 1 + (terms.stopLoss() == null ? 0 : 1);
+            limits.requireRoom(userId, pair.pairId(), pair.filters(), 1 + exits, stops);
+        } else {
+            // The fill places the exits; a level the pair refuses now refuses the activation (BR-71).
+            requireSpotExits(pair, terms, sellable(terms.quantity(), pair), lastPrice(pair), false);
+        }
         OrderResponse entry = spot.place(
                         userId,
                         new PlaceOrderRequest(
@@ -436,29 +672,9 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
                                 stop ? terms.entryPrice() : null,
                                 null))
                 .order();
-        List<UUID> ids = new ArrayList<>(List.of(entry.orderId()));
-        if (!stop && entry.executedQuantity().signum() > 0) {
-            BigDecimal bought = sellable(entry.executedQuantity(), pair);
-            if (terms.takeProfit() == null) {
-                ids.add(spot.place(userId, stopLossOrder(terms, pair, bought))
-                        .order()
-                        .orderId());
-            } else {
-                spot.placeList(
-                                userId,
-                                new PlaceOrderListRequest(
-                                        pair.pairId(),
-                                        MarketType.SPOT,
-                                        OrderListType.OCO,
-                                        null,
-                                        null,
-                                        oco(terms, bought),
-                                        null))
-                        .list()
-                        .orders()
-                        .forEach(order -> ids.add(order.orderId()));
-            }
-        }
+        List<UUID> ids = orders.findByPlanIdOrderByCreatedAtAsc(terms.planId()).stream()
+                .map(PaperOrder::getId)
+                .toList();
         return new Placed(entry.orderId(), ids, entry.status().name());
     }
 
@@ -523,13 +739,24 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
                 configs.symbolConfigs(userId, symbol).stream().findFirst().orElse(null);
         if (config == null || config.marginType() != MarginType.ISOLATED) {
             configs.changeMarginType(userId, new FuturesMarginTypeRequest(symbol, MarginType.ISOLATED));
+            log.info(
+                    "D-117 {} margin type on the demo account of {}: {} -> ISOLATED",
+                    symbol,
+                    userId,
+                    config == null ? null : config.marginType());
         }
         if (leverage != null && (config == null || config.leverage() != leverage)) {
             configs.changeLeverage(userId, new FuturesLeverageRequest(symbol, leverage));
+            log.info(
+                    "D-117 {} leverage on the demo account of {}: {} -> {}",
+                    symbol,
+                    userId,
+                    config == null ? null : config.leverage(),
+                    leverage);
         }
     }
 
-    private static Placed ofList(PlanOrderTerms terms, TradablePair pair, OrderListResponse list) {
+    private static Placed ofList(OrderListResponse list) {
         List<OrderResponse> placed = list.orders();
         OrderResponse entry = placed.getFirst();
         return new Placed(
@@ -546,21 +773,6 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
 
     private static PlaceOrderListRequest.Leg stopLossLeg(PlanOrderTerms terms, BigDecimal quantity) {
         return new PlaceOrderListRequest.Leg(OrderSide.SELL, OrderType.STOP_LOSS, null, terms.stopLoss(), quantity);
-    }
-
-    private static PlaceOrderRequest stopLossOrder(PlanOrderTerms terms, TradablePair pair, BigDecimal quantity) {
-        return new PlaceOrderRequest(
-                pair.pairId(),
-                MarketType.SPOT,
-                OrderSide.SELL,
-                OrderType.STOP_LOSS,
-                null,
-                null,
-                quantity,
-                null,
-                null,
-                terms.stopLoss(),
-                null);
     }
 
     /**

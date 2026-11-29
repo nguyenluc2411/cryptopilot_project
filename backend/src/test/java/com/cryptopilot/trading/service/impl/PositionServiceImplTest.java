@@ -124,11 +124,30 @@ class PositionServiceImplTest {
         OpenTrade trade = open(MarketType.SPOT, Direction.LONG);
         TradingPlanResponse answered = mock(TradingPlanResponse.class);
         when(tradingPlans.get(USER, PLAN)).thenReturn(answered);
+        when(placer.close(USER, trade)).thenReturn(true);
 
         assertThat(service.closePosition(USER, PLAN)).isSameAs(answered);
 
         verify(health).requireTrading(MarketType.SPOT);
         verify(placer).close(USER, trade);
+        verify(journal, never()).closeRemainder(any(), any(), any());
+    }
+
+    /**
+     * F1: a Spot position with less than one step left places no order; its record closes at the current price, so
+     * the close answers the plan instead of a refusal.
+     */
+    @Test
+    void UC21_aRestBelowTheStep_closesTheRecordWithoutAnOrder() {
+        OpenTrade trade = open(MarketType.SPOT, Direction.LONG);
+        TradingPlanResponse answered = mock(TradingPlanResponse.class);
+        when(tradingPlans.get(USER, PLAN)).thenReturn(answered);
+        when(placer.close(USER, trade)).thenReturn(false);
+        when(placer.quoteClose(USER, trade)).thenReturn(quote("104", "0", "0", null));
+
+        assertThat(service.closePosition(USER, PLAN)).isSameAs(answered);
+
+        verify(journal).closeRemainder(trade.positionId(), new BigDecimal("104"), NOW);
     }
 
     /** MSG41: another Trader's plan is not found. */

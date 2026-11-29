@@ -159,7 +159,7 @@ public class TradingPlanServiceImpl implements TradingPlanService {
         Instant now = clock.instant();
         boolean activate = Boolean.TRUE.equals(request.activate());
         if (activate) {
-            activePlanLock.lock(userId);
+            lockForActivation(userId);
         }
         PlanTerms terms = terms(request);
         if (activate) {
@@ -176,6 +176,7 @@ public class TradingPlanServiceImpl implements TradingPlanService {
         TradingPlan plan = TradingPlan.draft(userId, request.pairId(), calculated, details);
         if (activate) {
             requireRoomForAnActivePlan(userId, exposure);
+            requireSymbolFree(userId, request.pairId(), terms.market(), plan.getId());
             activate(plan, calculated, now, gate, Boolean.TRUE.equals(request.confirmDeviation()));
         }
         return saved(plan, activate);
@@ -187,7 +188,7 @@ public class TradingPlanServiceImpl implements TradingPlanService {
         Instant now = clock.instant();
         boolean activate = Boolean.TRUE.equals(request.activate());
         if (activate) {
-            activePlanLock.lock(userId);
+            lockForActivation(userId);
         }
         TradingPlan plan = owned(userId, planId);
         if (!plan.isEditable()) {
@@ -205,6 +206,7 @@ public class TradingPlanServiceImpl implements TradingPlanService {
         plan.updateDraft(calculated, details);
         if (activate) {
             requireRoomForAnActivePlan(userId, exposure);
+            requireSymbolFree(userId, plan.getPairId(), terms.market(), plan.getId());
             activate(plan, calculated, now, gate, Boolean.TRUE.equals(request.confirmDeviation()));
         }
         return saved(plan, activate);
@@ -214,7 +216,7 @@ public class TradingPlanServiceImpl implements TradingPlanService {
     @Transactional
     public TradingPlanResponse activate(UUID userId, UUID planId, boolean confirmDeviation) {
         Instant now = clock.instant();
-        activePlanLock.lock(userId);
+        lockForActivation(userId);
         TradingPlan plan = owned(userId, planId);
         health.requireTrading(plan.getMarket());
         if (!plan.getStatus().canTransitionTo(PlanStatus.ACTIVE)) {
@@ -230,6 +232,7 @@ public class TradingPlanServiceImpl implements TradingPlanService {
         CalculatedPlan calculated = calculate(userId, pair, terms(plan), false, last, exposure, gate);
         // After the calculation and its entitlement check, which answers MSG29 before a missing price answers 503.
         requireValidAtActivation(plan, last);
+        requireSymbolFree(userId, plan.getPairId(), plan.getMarket(), plan.getId());
         activate(plan, calculated, now, gate, confirmDeviation);
         return saved(plan, true);
     }
@@ -237,7 +240,9 @@ public class TradingPlanServiceImpl implements TradingPlanService {
     @Override
     @Transactional
     public TradingPlanResponse cancel(UUID userId, UUID planId) {
-        // Row lock: a fill committing first is seen here as EXECUTED, so the loser gets MSG43, not a lost update.
+        // Paper lock, then the row lock, as a fill takes them (NSF-07): a fill committing first is seen here as
+        // EXECUTED, so the loser gets MSG43, neither a lost update nor a deadlock.
+        orderPlacer.getObject().lockAccount(userId);
         TradingPlan plan = plans.findForUpdate(planId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("TradingPlan", planId));
         boolean waiting = plan.getStatus() == PlanStatus.ACTIVE;
@@ -480,9 +485,37 @@ public class TradingPlanServiceImpl implements TradingPlanService {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
+    /** The D-63 lock, then the paper lock, before the plan row is written: the order {@link UserLock} gives. */
+    private void lockForActivation(UUID userId) {
+        activePlanLock.lock(userId);
+        orderPlacer.getObject().lockAccount(userId);
+    }
+
     /** {@code ACTIVE_PLAN_MAX} counts ACTIVE plans and open positions together (BR-62); MSG27 when it is reached. */
     private void requireRoomForAnActivePlan(UUID userId, OpenExposure exposure) {
         entitlements.requireWithinLimit(userId, Feature.ACTIVE_PLAN_MAX, exposure.usedPlanSlots());
+    }
+
+    /**
+     * One Futures plan at a time per pair (MSG58): the demo account is one-way, so a plan would merge into a paper
+     * position or order on the pair, or into another plan's, ACTIVE or EXECUTED with its position open. Spot plans of
+     * a pair may stand side by side: each sale closes its own plan's record first (BM04 DS-01g holds two on BTCUSDT).
+     *
+     * <p>Rule: BR-62; D-117; RF-33.
+     */
+    private void requireSymbolFree(UUID userId, UUID pairId, MarketType marketType, UUID planId) {
+        if (marketType != MarketType.FUTURES) {
+            return;
+        }
+        UUID self = planId == null ? NO_PLAN : planId;
+        List<UUID> executed = plans.findOtherExecutedIds(userId, pairId, marketType, self);
+        boolean otherPlan = plans.existsOtherActive(userId, pairId, marketType, self)
+                || !executed.isEmpty() && journal.positionStatuses(executed).containsValue(PositionStatus.OPEN);
+        if (otherPlan || orderPlacer.getObject().holdsFuturesPair(userId, pairId)) {
+            throw new BusinessException(
+                    ErrorCode.PLAN_SYMBOL_IN_USE,
+                    "pair " + pairId + " on " + marketType + " is in use on the demo account of " + userId);
+        }
     }
 
     private TradingPlan owned(UUID userId, UUID planId) {
@@ -676,7 +709,7 @@ public class TradingPlanServiceImpl implements TradingPlanService {
     }
 
     /**
-     * Activates the plan (BR-32). It is not filled here: the Trader applies it, and the paper order that carries it out
+     * Activates the plan (BR-32). It is not filled here: {@link #saved} places its paper orders, and the entry order
      * sets it EXECUTED when it fills (RF-33). The setup score of the moment is kept beside the plan, see
      * {@link #recordSetupScore}. A MARKET entry in the confirmation band of BR-69 needs {@code confirmDeviation}, asked
      * for after the plan's other checks so the Trader never confirms a plan that is then refused, and before anything

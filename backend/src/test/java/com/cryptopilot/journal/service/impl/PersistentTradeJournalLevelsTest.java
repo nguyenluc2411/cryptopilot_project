@@ -43,7 +43,7 @@ class PersistentTradeJournalLevelsTest {
     private final TradingJournalRepository records = mock(TradingJournalRepository.class);
     private final LevelChangeLog levelChanges = mock(LevelChangeLog.class);
     private final PersistentTradeJournal journal =
-            new PersistentTradeJournal(records, levelChanges, Clock.fixed(NOW, ZoneOffset.UTC));
+            new PersistentTradeJournal(records, levelChanges, Clock.fixed(NOW, ZoneOffset.UTC), mock());
 
     /** The compare-and-set wins: the history row is written and the position answered at its new version. */
     @Test

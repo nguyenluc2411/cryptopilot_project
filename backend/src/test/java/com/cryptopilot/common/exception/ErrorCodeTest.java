@@ -49,6 +49,8 @@ class ErrorCodeTest {
             Map.entry(ErrorCode.ENTRY_DEVIATION_CONFIRMATION_REQUIRED, "MSG51 400"),
             Map.entry(ErrorCode.ENTRY_DEVIATION_REFUSED, "MSG52 409"),
             Map.entry(ErrorCode.TRADING_PLAN_STATUS_TRANSITION_INVALID, "MSG43 409"),
+            Map.entry(ErrorCode.PLAN_ALREADY_APPLIED, "MSG43 409"),
+            Map.entry(ErrorCode.PLAN_SYMBOL_IN_USE, "MSG58 409"),
             Map.entry(ErrorCode.MARKET_PRICE_UNAVAILABLE, "MSG43 503"),
             Map.entry(ErrorCode.WATCHLIST_PAIR_ALREADY_WATCHED, "MSG45 409"),
             Map.entry(ErrorCode.WATCHLIST_REMOVAL_CONFIRMATION_REQUIRED, "MSG26 400"),
