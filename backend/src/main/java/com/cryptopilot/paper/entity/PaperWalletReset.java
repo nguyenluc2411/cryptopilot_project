@@ -1,7 +1,6 @@
 package com.cryptopilot.paper.entity;
 
 import com.cryptopilot.common.entity.BaseEntity;
-import com.cryptopilot.paper.model.enums.WalletType;
 import jakarta.persistence.AttributeOverride;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -75,12 +74,5 @@ public class PaperWalletReset extends BaseEntity {
     public void worthAfter(BigDecimal spot, BigDecimal futures) {
         this.worthAfterSpotAmount = Objects.requireNonNull(spot, "spot must not be null");
         this.worthAfterFuturesAmount = Objects.requireNonNull(futures, "futures must not be null");
-    }
-
-    /** What the reset brought into {@code wallet}: its worth after less its worth before, in USDT. */
-    public BigDecimal broughtInto(WalletType wallet) {
-        return wallet == WalletType.SPOT
-                ? worthAfterSpotAmount.subtract(worthBeforeSpotAmount)
-                : worthAfterFuturesAmount.subtract(worthBeforeFuturesAmount);
     }
 }
