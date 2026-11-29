@@ -23,7 +23,7 @@ import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
- * V79 run over rows the plans' own engine left at V78 (PR #120, F2): an ACTIVE plan that never placed a paper order is
+ * V79 and V80 run over rows the plans' own engine left at V78 (PR #120, F2): an ACTIVE plan that never placed a paper order is
  * CANCELLED, so ACTIVE_PLAN_MAX no longer counts it, and an OPEN SIMULATED record with no paper link is closed MANUAL
  * at its entry price and left out of the figures; a record the old engine closed on its own keeps counting.
  *
@@ -152,6 +152,105 @@ class PreOneEngineRowsMigrationTest {
         assertThat(kept.get("trade_status")).isEqualTo("CLOSED");
         assertThat((BigDecimal) kept.get("realized_pnl")).isEqualByComparingTo("10");
         assertThat(kept.get("excluded_from_stats")).isEqualTo(false);
+    }
+
+    /**
+     * V80 over a database that ran V78 and V79 as first pushed: a reset V78 stored for one wallet keeps that wallet's
+     * worth and gives the other 0, and the record V79 closed is marked only once V80 runs.
+     */
+    @Test
+    void V80_overTheFirstV78AndV79_movesTheResetsAndMarksTheClosedRecords() {
+        UUID spotReset = insertReset("SPOT", "9000", "10000");
+        UUID futuresReset = insertReset("FUTURES", "6000", "5000");
+        UUID plan = insertPlan("EXECUTED");
+        UUID record = insertOpenRecord(plan);
+
+        flyway("79").migrate();
+        assertThat(jdbc.sql("select trade_status from trading_journal where journal_id = ?")
+                        .param(record)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("CLOSED");
+        assertThat(jdbc.sql("select count(*) from information_schema.columns where table_name = 'trading_journal'"
+                                + " and column_name = 'excluded_from_stats'")
+                        .query(Long.class)
+                        .single())
+                .as("V79 as first pushed adds no flag")
+                .isZero();
+
+        flyway("latest").migrate();
+
+        Map<String, Object> spot = reset(spotReset);
+        assertThat((BigDecimal) spot.get("worth_before_spot_amount")).isEqualByComparingTo("9000");
+        assertThat((BigDecimal) spot.get("worth_after_spot_amount")).isEqualByComparingTo("10000");
+        assertThat((BigDecimal) spot.get("worth_before_futures_amount")).isZero();
+        assertThat((BigDecimal) spot.get("worth_after_futures_amount")).isZero();
+        Map<String, Object> futures = reset(futuresReset);
+        assertThat((BigDecimal) futures.get("worth_before_futures_amount")).isEqualByComparingTo("6000");
+        assertThat((BigDecimal) futures.get("worth_after_futures_amount")).isEqualByComparingTo("5000");
+        assertThat((BigDecimal) futures.get("worth_before_spot_amount")).isZero();
+        assertThat(jdbc.sql("select count(*) from information_schema.columns where table_name = 'wallet_reset'"
+                                + " and column_name in ('wallet_type', 'worth_before_amount', 'worth_after_amount')")
+                        .query(Long.class)
+                        .single())
+                .isZero();
+        assertThat(jdbc.sql("select excluded_from_stats from trading_journal where journal_id = ?")
+                        .param(record)
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
+    }
+
+    /** V80: a record closed MANUAL at its entry with an exit fee was closed by its Trader, and keeps counting. */
+    @Test
+    void V80_aManualCloseAtTheEntryWithAnExitFee_staysInTheFigures() {
+        UUID plan = insertPlan("EXECUTED");
+        UUID record = UUID.randomUUID();
+        jdbc.sql("""
+                        insert into trading_journal (journal_id, user_id, pair_id, plan_id, market_type, direction,
+                                                     entry_price, entry_time, quantity, entry_liquidity,
+                                                     entry_fee_amount, source, trade_status, exit_price, exit_time,
+                                                     close_reason, realized_pnl, fee_amount, created_at, updated_at,
+                                                     version)
+                        values (?, ?, ?, ?, 'SPOT', 'LONG', 100, ?, 1, 'TAKER', 0.1, 'SIMULATED', 'CLOSED', 100, ?,
+                                'MANUAL', 0, 0.2, ?, ?, 0)""").params(record, SEEDED_ACCOUNT, pair, plan, AT, AT, AT, AT).update();
+
+        flyway("latest").migrate();
+
+        assertThat(jdbc.sql("select excluded_from_stats from trading_journal where journal_id = ?")
+                        .param(record)
+                        .query(Boolean.class)
+                        .single())
+                .isFalse();
+    }
+
+    private UUID insertReset(String wallet, String before, String after) {
+        UUID id = UUID.randomUUID();
+        jdbc.sql("""
+                        insert into wallet_reset (reset_id, user_id, wallet_type, period_start, reset_at,
+                                                  worth_before_amount, worth_after_amount, created_at, updated_at)
+                        values (?, ?, ?, ?, ?, ?, ?, ?, ?)""")
+                .params(id, SEEDED_ACCOUNT, wallet, AT, AT, new BigDecimal(before), new BigDecimal(after), AT, AT)
+                .update();
+        return id;
+    }
+
+    private UUID insertOpenRecord(UUID plan) {
+        UUID record = UUID.randomUUID();
+        jdbc.sql("""
+                        insert into trading_journal (journal_id, user_id, pair_id, plan_id, market_type, direction,
+                                                     entry_price, entry_time, quantity, entry_liquidity,
+                                                     entry_fee_amount, source, trade_status, created_at, updated_at,
+                                                     version)
+                        values (?, ?, ?, ?, 'SPOT', 'LONG', 100, ?, 1, 'TAKER', 0.1, 'SIMULATED', 'OPEN', ?, ?, 0)""").params(record, SEEDED_ACCOUNT, pair, plan, AT, AT, AT).update();
+        return record;
+    }
+
+    private Map<String, Object> reset(UUID id) {
+        return jdbc.sql("select * from wallet_reset where reset_id = ?")
+                .param(id)
+                .query()
+                .singleRow();
     }
 
     private Flyway flyway(String target) {
