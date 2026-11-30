@@ -119,7 +119,7 @@ public class CommentServiceImpl implements CommentService {
     @Transactional
     public CommentResponse update(UUID caller, UUID commentId, CommentRequest request) {
         ForumComment comment = owned(caller, commentId);
-        comment.edit(request.content());
+        comment.edit(request.content(), clock.instant());
         comments.flush();
         mentions.mention(comment.getPostId(), comment.getId(), caller, request.mentions());
         return response(comment, context(List.of(comment), caller), List.of());
@@ -191,6 +191,7 @@ public class CommentServiceImpl implements CommentService {
                 !gone && comment.getAuthorId().equals(context.caller()),
                 comment.getCreatedAt(),
                 comment.getUpdatedAt(),
+                comment.getEditedAt(),
                 replies);
     }
 

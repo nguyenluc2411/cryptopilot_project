@@ -233,6 +233,7 @@ forum_comment,comment_id,uuid,,,NO
 forum_comment,comment_status,character varying,,,NO
 forum_comment,content,text,,,NO
 forum_comment,created_at,timestamp with time zone,,,NO
+forum_comment,edited_at,timestamp with time zone,,,YES
 forum_comment,parent_comment_id,uuid,,,YES
 forum_comment,post_id,uuid,,,NO
 forum_comment,updated_at,timestamp with time zone,,,NO
@@ -240,6 +241,7 @@ forum_comment,version,bigint,64,0,NO
 forum_post,author_id,uuid,,,NO
 forum_post,content,text,,,NO
 forum_post,created_at,timestamp with time zone,,,NO
+forum_post,edited_at,timestamp with time zone,,,YES
 forum_post,is_official,boolean,,,NO
 forum_post,market_type,character varying,,,YES
 forum_post,official_category,character varying,,,YES

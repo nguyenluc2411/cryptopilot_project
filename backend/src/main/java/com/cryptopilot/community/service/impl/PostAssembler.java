@@ -138,7 +138,8 @@ public class PostAssembler {
                 counts.savedByCaller(),
                 post.getAuthorId().equals(caller),
                 post.getCreatedAt(),
-                post.getUpdatedAt());
+                post.getUpdatedAt(),
+                post.getEditedAt());
     }
 
     private PostSummaryResponse summary(
@@ -171,7 +172,8 @@ public class PostAssembler {
                 counts.likedByCaller(),
                 counts.savedByCaller(),
                 post.getCreatedAt(),
-                post.getUpdatedAt());
+                post.getUpdatedAt(),
+                post.getEditedAt());
     }
 
     private Map<UUID, AuthorCard> authors(Collection<UUID> userIds) {

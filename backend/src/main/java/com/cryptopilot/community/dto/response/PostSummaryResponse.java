@@ -36,7 +36,8 @@ import java.util.UUID;
  * @param likedByMe whether the caller liked it
  * @param savedByMe whether the caller saved it
  * @param createdAt when it was published
- * @param updatedAt when it was last changed
+ * @param updatedAt when it was last changed, by its author or by moderation
+ * @param editedAt when its author last saved an edit, or {@code null} if never; the client's "edited" label
  */
 public record PostSummaryResponse(
         UUID id,
@@ -61,4 +62,5 @@ public record PostSummaryResponse(
         boolean likedByMe,
         boolean savedByMe,
         Instant createdAt,
-        Instant updatedAt) {}
+        Instant updatedAt,
+        Instant editedAt) {}

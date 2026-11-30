@@ -3,6 +3,7 @@ package com.cryptopilot.community.entity;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -15,6 +16,7 @@ class ForumCommentTest {
 
     private static final UUID POST = UUID.randomUUID();
     private static final UUID AUTHOR = UUID.randomUUID();
+    private static final Instant AT = Instant.parse("2026-11-30T10:00:00Z");
 
     @Test
     void UC30_aReplyToAReply_joinsTheThreadOfItsFirstComment() {
@@ -46,6 +48,21 @@ class ForumCommentTest {
 
         assertThat(comment.isDeleted()).isTrue();
         assertThat(comment.isPublished()).isFalse();
-        assertThatThrownBy(() -> comment.edit("again")).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> comment.edit("again", AT)).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void OBS5_onlyANewTextByItsAuthor_marksTheCommentEdited() {
+        ForumComment comment = ForumComment.on(POST, AUTHOR, "text");
+
+        comment.edit("text", AT);
+        assertThat(comment.getEditedAt()).isNull();
+        comment.hide();
+        comment.restore();
+        assertThat(comment.getEditedAt()).isNull();
+
+        comment.edit("new text", AT);
+        assertThat(comment.getEditedAt()).isEqualTo(AT);
+        assertThat(comment.getContent()).isEqualTo("new text");
     }
 }

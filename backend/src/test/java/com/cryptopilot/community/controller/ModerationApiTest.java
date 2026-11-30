@@ -287,7 +287,10 @@ class ModerationApiTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("POST_NOT_HIDDEN"));
         assertThat(audits(admin)).containsExactlyInAnyOrder("POST_HIDDEN", "POST_RESTORED");
-        as(trader(), UserRole.TRADER, get(POSTS + "/" + post)).andExpect(status().isOk());
+        // OBS-5: hiding and restoring is moderation, not an edit, so the post is not labelled edited.
+        as(trader(), UserRole.TRADER, get(POSTS + "/" + post))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.editedAt").doesNotExist());
     }
 
     /** DEF-04: a hidden post has no open report left, so the hidden list is the moderator's way back to it. */

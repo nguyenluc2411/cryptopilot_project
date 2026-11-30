@@ -194,9 +194,11 @@ class PostApiTest {
     void UC29_theAuthorEditsTheirPost_andTheTagsAreReplaced() throws Exception {
         UUID author = trader("Alice");
         String id = id(as(author, post(POSTS), body("First title", "First text", "SPOT", coinA)));
+        as(author, get(POSTS + "/" + id), null).andExpect(jsonPath("$.editedAt").doesNotExist());
 
         as(author, put(POSTS + "/" + id), body("Second title", "Second text", "FUTURES", coinB))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.editedAt").isString())
                 .andExpect(jsonPath("$.title").value("Second title"))
                 .andExpect(jsonPath("$.content").value("Second text"))
                 .andExpect(jsonPath("$.marketType").value("FUTURES"))
