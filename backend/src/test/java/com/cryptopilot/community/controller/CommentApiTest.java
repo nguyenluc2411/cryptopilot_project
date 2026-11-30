@@ -160,6 +160,7 @@ class CommentApiTest {
         as(bob, put(COMMENTS + "/" + comment), "{\"content\": \"  Fixed  \"}")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content").value("Fixed"))
+                .andExpect(jsonPath("$.editedAt").isString())
                 .andExpect(jsonPath("$.mine").value(true));
 
         as(bob, delete(COMMENTS + "/" + comment), null).andExpect(status().isNoContent());

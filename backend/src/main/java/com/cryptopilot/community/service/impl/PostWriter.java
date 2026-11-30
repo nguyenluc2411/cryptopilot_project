@@ -16,6 +16,7 @@ import com.cryptopilot.community.model.enums.PostType;
 import com.cryptopilot.community.repository.ForumPostRepository;
 import com.cryptopilot.community.repository.PostMediaRepository;
 import com.cryptopilot.community.repository.PostReportRepository;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -56,6 +57,7 @@ public class PostWriter {
     private final MentionResolver mentions;
     private final ApplicationEventPublisher events;
     private final TransactionOperations transactions;
+    private final Clock clock;
 
     /**
      * Publishes a post of {@code author}: a Trader's, or an announcement when {@code official}.
@@ -119,6 +121,7 @@ public class PostWriter {
             }
             post.carry(typeOf(files));
             post.lean(request.sentiment());
+            post.markEdited(clock.instant());
             write(post, files, current);
             flush(files);
             mentions.mention(post.getId(), null, post.getAuthorId(), request.mentions());

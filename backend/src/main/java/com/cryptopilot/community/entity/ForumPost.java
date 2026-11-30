@@ -15,6 +15,7 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Table;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Objects;
@@ -78,6 +79,13 @@ public class ForumPost extends BaseEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "official_category", length = 32)
     private OfficialCategory officialCategory;
+
+    /**
+     * When its author last saved an edit, or {@code null} if never: moderation (hide, restore) changes
+     * {@code updatedAt} but is not an edit, so the "edited" label reads this instead.
+     */
+    @Column(name = "edited_at")
+    private Instant editedAt;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "post_status", nullable = false, length = 32)
@@ -158,6 +166,11 @@ public class ForumPost extends BaseEntity {
         }
         this.coinIds.retainAll(tags);
         this.coinIds.addAll(tags);
+    }
+
+    /** Records that its author saved an edit (UC-29), for the "edited" label. */
+    public void markEdited(Instant at) {
+        this.editedAt = Objects.requireNonNull(at, "at must not be null");
     }
 
     /** Records what the post carries besides its text: a video makes it a VIDEO post (BR-43, BR-44). */

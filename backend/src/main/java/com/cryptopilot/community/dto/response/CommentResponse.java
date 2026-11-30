@@ -21,7 +21,8 @@ import java.util.UUID;
  * @param likedByMe whether the caller liked it
  * @param mine whether the caller wrote it, so the client offers Edit and Delete
  * @param createdAt when it was published
- * @param updatedAt when it was last changed
+ * @param updatedAt when it was last changed, by its author or by moderation
+ * @param editedAt when its author last changed the text, or {@code null} if never; the client's "edited" label
  * @param replies the published replies of a thread's first comment, oldest first; empty for a reply
  */
 public record CommentResponse(
@@ -37,4 +38,5 @@ public record CommentResponse(
         boolean mine,
         Instant createdAt,
         Instant updatedAt,
+        Instant editedAt,
         List<CommentResponse> replies) {}

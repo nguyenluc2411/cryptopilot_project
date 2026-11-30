@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.cryptopilot.community.model.enums.OfficialCategory;
 import com.cryptopilot.community.model.enums.PostStatus;
 import com.cryptopilot.market.model.enums.MarketType;
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -64,6 +65,12 @@ class ForumPostTest {
         assertThat(hidden.isVisibleTo(OTHER)).isFalse();
         hidden.restore();
         assertThat(hidden.getStatus()).isEqualTo(PostStatus.PUBLISHED);
+        // OBS-5: moderation is not an edit.
+        assertThat(hidden.getEditedAt()).isNull();
+
+        Instant at = Instant.parse("2026-11-30T10:00:00Z");
+        hidden.markEdited(at);
+        assertThat(hidden.getEditedAt()).isEqualTo(at);
     }
 
     @Test

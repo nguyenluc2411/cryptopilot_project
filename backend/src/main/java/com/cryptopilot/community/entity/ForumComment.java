@@ -8,6 +8,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
 import lombok.Getter;
@@ -43,6 +44,10 @@ public class ForumComment extends BaseEntity {
     @Column(name = "content", nullable = false)
     private String content;
 
+    /** When its author last changed the text, or {@code null} if never; moderation is not an edit. */
+    @Column(name = "edited_at")
+    private Instant editedAt;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "comment_status", nullable = false, length = 32)
     private CommentStatus status;
@@ -72,12 +77,20 @@ public class ForumComment extends BaseEntity {
         return new ForumComment(parent.postId, authorId, thread, content);
     }
 
-    /** Replaces the text of a published comment; a deleted or hidden one keeps its text. */
-    public void edit(String content) {
+    /**
+     * Replaces the text of a published comment; a deleted or hidden one keeps its text. A new text records {@code at}
+     * for the "edited" label; the same text again is not an edit.
+     */
+    public void edit(String content, Instant at) {
         if (!isPublished()) {
             throw new IllegalStateException("comment " + getId() + " is " + status);
         }
-        this.content = requireContent(content);
+        String text = requireContent(content);
+        Objects.requireNonNull(at, "at must not be null");
+        if (!text.equals(this.content)) {
+            this.content = text;
+            this.editedAt = at;
+        }
     }
 
     /** Deletes the comment (BR-47); deleting it again changes nothing. */
