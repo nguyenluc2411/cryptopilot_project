@@ -123,6 +123,23 @@ public class BillingController {
         return billing.order(callerOf(caller), orderCode);
     }
 
+    @Operation(
+            summary = "The caller cancelled the order on the gateway's page (SCR-31, DS-04b)",
+            description = "Called by the result page when the gateway sends the Trader back with result=cancelled."
+                    + " The address proves nothing: the gateway is asked, the order is cancelled there, and it is"
+                    + " FAILED only once nothing is payable. A paid order is PAID, one the gateway still takes payment"
+                    + " for stays PENDING; an order already settled or expired is returned unchanged.")
+    @ApiResponse(responseCode = "200", description = "The order afterwards; the result is its `status`")
+    @ApiResponse(responseCode = "401", description = "MSG44: no valid session")
+    @ApiResponse(responseCode = "404", description = "MSG41: no such order of the caller")
+    @ApiResponse(
+            responseCode = "503",
+            description = "PAYMENT_GATEWAY_UNAVAILABLE: the gateway did not answer; the order stays PENDING")
+    @PostMapping("/orders/{orderCode}/cancel")
+    public OrderResponse cancelOrder(@AuthenticationPrincipal Jwt caller, @PathVariable String orderCode) {
+        return billing.cancelOrder(callerOf(caller), orderCode);
+    }
+
     @Operation(summary = "The plan the caller holds now (SCR-07, SCR-30)")
     @ApiResponse(responseCode = "200", description = "The tier; on a paid plan, the subscription that gives it")
     @ApiResponse(responseCode = "401", description = "MSG44: no valid session")

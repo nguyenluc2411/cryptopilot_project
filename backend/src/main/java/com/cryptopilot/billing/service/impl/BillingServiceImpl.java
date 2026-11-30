@@ -249,6 +249,15 @@ public class BillingServiceImpl implements BillingService {
     }
 
     @Override
+    // SUPPORTS: the gateway is asked outside any transaction, as in createOrder.
+    @Transactional(propagation = Propagation.SUPPORTS)
+    public OrderResponse cancelOrder(UUID userId, String orderCode) {
+        order(userId, orderCode);
+        reconciliation.abandon(orderCode);
+        return order(userId, orderCode);
+    }
+
+    @Override
     public SubscriptionResponse subscription(UUID userId) {
         Objects.requireNonNull(userId, "userId must not be null");
         Instant now = clock.instant();

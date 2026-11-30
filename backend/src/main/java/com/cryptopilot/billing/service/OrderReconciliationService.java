@@ -24,6 +24,21 @@ public interface OrderReconciliationService {
     OrderStatus reconcile(String orderCode);
 
     /**
+     * The Trader came back from the gateway's page saying the payment was cancelled (DS-04b). The return address
+     * proves nothing and the gateway sends no notification of it (SePay's "Hủy giao dịch" leaves its order awaiting
+     * payment), so the gateway is asked: a payment it confirms is settled; an order it reports cancelled fails; one
+     * still awaiting payment, or unknown to it, is cancelled there first and fails once nothing is payable, with the
+     * response code CANCELLED, as a failed IPN would. An order the gateway will not cancel and still takes payment for
+     * stays PENDING and expires when due (BR-54). An order no longer PENDING is left alone.
+     *
+     * @return the order's status afterwards
+     * @throws com.cryptopilot.common.exception.ResourceNotFoundException when there is no such order
+     * @throws com.cryptopilot.common.exception.BusinessException {@code PAYMENT_GATEWAY_UNAVAILABLE} when the gateway
+     *     cannot be asked; the order stays PENDING
+     */
+    OrderStatus abandon(String orderCode);
+
+    /**
      * One scheduled run: the oldest PENDING orders past the reconciliation delay, each asked about once. A gateway
      * that cannot be asked leaves its order PENDING for the next run.
      *
