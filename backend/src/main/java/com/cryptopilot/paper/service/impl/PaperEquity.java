@@ -13,6 +13,7 @@ import com.cryptopilot.paper.repository.PaperBalanceRepository;
 import com.cryptopilot.paper.repository.PaperEquitySnapshotRepository;
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +48,11 @@ public class PaperEquity {
     private final MarketApi market;
     private final PaperEquityProperties properties;
     private final Clock clock;
+
+    /** When today began, in the zone the snapshots are taken in: the instant today's snapshot stands for. */
+    public Instant startOfToday() {
+        return today().atStartOfDay(properties.zone()).toInstant();
+    }
 
     /** The day it is now, in the zone the snapshots are taken in. */
     public LocalDate today() {

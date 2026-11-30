@@ -153,13 +153,14 @@ class FuturesLiquidation {
         cancelOrders(account, position.getPairId(), at);
         OrderSide side = position.getDirection().closingSide();
         PaperOrder order = orders.save(PaperOrder.futuresMarket(
-                account.userId(),
-                position.getPairId(),
-                closingKey(AUTOCLOSE, at, position.getId()),
-                side,
-                position.getPositionSide(),
-                position.getQuantity(),
-                true));
+                        account.userId(),
+                        position.getPairId(),
+                        closingKey(AUTOCLOSE, at, position.getId()),
+                        side,
+                        position.getPositionSide(),
+                        position.getQuantity(),
+                        true)
+                .bySystem());
         settlement.liquidate(account, order, position, mark, settings.decimal(CLEARANCE_FEE), at, markTime);
         events.publishEvent(new FuturesRiskNotice(
                 account.userId(),

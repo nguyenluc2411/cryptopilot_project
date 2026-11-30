@@ -135,6 +135,8 @@ public class FuturesOrderServiceImpl implements FuturesOrderService {
     private final PaperUserFeed feed;
     private final EntityManager entityManager;
     private final Clock clock;
+    /** Protects a plan's partly filled entry that ended (RF-33, F4). */
+    private final PlanEntryProtection entryProtection;
 
     @Override
     @Transactional
@@ -386,6 +388,7 @@ public class FuturesOrderServiceImpl implements FuturesOrderService {
         feed.futuresOrder(account, order);
         events.publishEvent(new PaperOrderCanceled(order.getId()));
         tpSl.settle(account, order, at);
+        entryProtection.entryEnded(account, order, at);
         return true;
     }
 
@@ -718,6 +721,7 @@ public class FuturesOrderServiceImpl implements FuturesOrderService {
         feed.futuresOrder(account, order);
         events.publishEvent(new PaperOrderCanceled(order.getId()));
         tpSl.settle(account, order, at);
+        entryProtection.entryEnded(account, order, at);
     }
 
     /**

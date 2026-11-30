@@ -71,6 +71,7 @@ class TradingPauseGateApiTest {
     private static final Set<MarketType> SPOT = EnumSet.of(MarketType.SPOT);
     private static final Set<MarketType> FUTURES_ONLY = EnumSet.of(MarketType.FUTURES);
     private static final Set<MarketType> NEVER = EnumSet.noneOf(MarketType.class);
+    private static final Set<MarketType> BOTH = EnumSet.allOf(MarketType.class);
 
     @Autowired
     private MockMvc mvc;
@@ -183,6 +184,8 @@ class TradingPauseGateApiTest {
                         {"asset": "USDT", "from": "FUTURES", "amount": 1}""", FUTURES_ONLY),
                 new Call("transfer into Futures", "POST", PAPER + "/transfers", Map.of(), """
                         {"asset": "USDT", "from": "SPOT", "amount": 1}""", NEVER),
+                // A reset values both wallets at the markets' prices: either market's pause refuses it (D-86).
+                new Call("reset both wallets", "POST", PAPER + "/resets", Map.of(), null, BOTH),
                 // Reads that need no gate
                 new Call("futures order form warnings", "POST", FUTURES + "/order/warnings", Map.of(), """
                         {"symbol": "{symbol}", "side": "BUY", "type": "LIMIT", "timeInForce": "GTC", "price": "90",
@@ -205,6 +208,7 @@ class TradingPauseGateApiTest {
         MarketIncidents.removeAll(sql);
         for (UUID trader : traders) {
             for (String table : List.of(
+                    "trading_journal",
                     "futures_margin_adjustment",
                     "order_fill",
                     "futures_position",
@@ -328,9 +332,11 @@ class TradingPauseGateApiTest {
                 }
             }
         });
-        Set<String> placed = new TreeSet<>(
-                calls().map(call -> call.method() + " " + call.path().replace("{id}/", "{" + idName(call) + "}/"))
-                        .collect(Collectors.toSet()));
+        Set<String> placed = new TreeSet<>(calls().map(call -> call.method() + " "
+                        + call.path()
+                                .replace("{id}/", "{" + idName(call) + "}/")
+                                .replaceAll("/wallets/(SPOT|FUTURES)/", "/wallets/{wallet}/"))
+                .collect(Collectors.toSet()));
         placed.addAll(UNGATED);
         placed.addAll(PLANS_GATED);
 

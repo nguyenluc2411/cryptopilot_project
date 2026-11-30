@@ -91,7 +91,8 @@ class BaselineSchemaTest {
             "futures_position",
             "futures_margin_adjustment",
             "chart_layout",
-            "chart_drawing");
+            "chart_drawing",
+            "wallet_reset");
 
     @Autowired
     private JdbcClient jdbc;
@@ -118,7 +119,7 @@ class BaselineSchemaTest {
     @Test
     void schema_holdsTheFiftyBusinessTables() {
         assertThat(tableNames()).containsAll(BUSINESS_TABLES);
-        assertThat(BUSINESS_TABLES).hasSize(57);
+        assertThat(BUSINESS_TABLES).hasSize(58);
     }
 
     @Test

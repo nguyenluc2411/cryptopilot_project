@@ -37,22 +37,22 @@ class PlanExpiryJobTest {
 
     @Test
     void NSF09_aRun_expiresOneBatch_andAFailureIsLeftForTheNextRun() {
-        when(expiry.expireDue(50)).thenReturn(2).thenThrow(new IllegalStateException("database down"));
+        when(expiry.expireDue(50, 10)).thenReturn(2).thenThrow(new IllegalStateException("database down"));
 
         job(true).run();
         assertThatNoException().isThrownBy(() -> job(true).run());
 
-        verify(expiry, times(2)).expireDue(50);
+        verify(expiry, times(2)).expireDue(50, 10);
     }
 
     @Test
     void NSF09_aRunWithNothingDue_isQuiet() {
-        when(expiry.expireDue(50)).thenReturn(0);
+        when(expiry.expireDue(50, 10)).thenReturn(0);
 
         assertThatNoException().isThrownBy(() -> job(true).run());
     }
 
     private PlanExpiryJob job(boolean enabled) {
-        return new PlanExpiryJob(expiry, scheduler, new PlanExpiryProperties(enabled, Duration.ofMinutes(1), 50));
+        return new PlanExpiryJob(expiry, scheduler, new PlanExpiryProperties(enabled, Duration.ofMinutes(1), 50, 10));
     }
 }

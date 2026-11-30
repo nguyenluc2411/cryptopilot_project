@@ -218,14 +218,15 @@ public class FuturesPairStop {
     private void close(PaperAccount account, FuturesPosition position, BigDecimal mark, Instant at) {
         OrderSide side = position.getDirection().closingSide();
         PaperOrder order = orders.save(PaperOrder.futuresMarket(
-                account.userId(),
-                position.getPairId(),
-                FuturesLiquidation.closingKey(SYSTEM_CLOSE, at, position.getId()),
-                side,
-                position.getPositionSide(),
-                position.getQuantity(),
-                // Hedge mode takes no reduce-only: its closing side already closes (TR-14b).
-                position.getPositionSide() == PositionSide.BOTH));
+                        account.userId(),
+                        position.getPairId(),
+                        FuturesLiquidation.closingKey(SYSTEM_CLOSE, at, position.getId()),
+                        side,
+                        position.getPositionSide(),
+                        position.getQuantity(),
+                        // Hedge mode takes no reduce-only: its closing side already closes (TR-14b).
+                        position.getPositionSide() == PositionSide.BOTH)
+                .bySystem());
         settlement.execute(
                 account,
                 order,

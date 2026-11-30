@@ -115,8 +115,24 @@ class DemoLoaderTest {
         assertThat(sql.sql("select current_database()").query(String.class).single())
                 .as("the backend runs on its own database, never the one the suite shares")
                 .isEqualTo(LOADER_DATABASE);
-        // A plan filled at activation opens its journal row (D-118), which points at the plan.
+        // A plan filled at activation opens its journal row (D-118), which points at the plan; an activated plan is
+        // carried out by paper orders on the demo account (RF-33), which point at it too.
         sql.sql("delete from trading_journal").update();
+        for (String table : List.of(
+                "futures_margin_adjustment",
+                "order_fill",
+                "futures_position",
+                "futures_symbol_config",
+                "futures_account_config",
+                "trade_order",
+                "order_list",
+                "wallet_ledger_entry",
+                "wallet_reset",
+                "wallet_balance",
+                "equity_snapshot",
+                "order_matching_watermark")) {
+            sql.sql("delete from " + table).update();
+        }
         sql.sql("delete from trading_plan").update();
         sql.sql("delete from leverage_bracket").update();
         sql.sql("delete from audit_log").update();

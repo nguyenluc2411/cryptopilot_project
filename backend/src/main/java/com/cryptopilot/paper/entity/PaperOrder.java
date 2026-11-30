@@ -15,7 +15,9 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
+import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
@@ -77,8 +79,8 @@ public class PaperOrder extends BaseEntity {
     private UUID listId;
 
     /**
-     * The trading plan the order carries out, or {@code null} for an order placed on the trading screen. Plans do not
-     * place paper orders yet: the plan matching engine fills them itself until the two engines are one (D-117).
+     * The trading plan the order carries out, or {@code null} for an order placed on the trading screen. Set when the
+     * order is stored inside a {@link PlanOrderScope}: the plan was applied with it (D-117; RF-33).
      */
     @Column(name = "plan_id", updatable = false)
     private UUID planId;
@@ -201,8 +203,31 @@ public class PaperOrder extends BaseEntity {
     @Column(name = "closed_at")
     private Instant closedAt;
 
+    /** An order the system places for itself (a liquidation, a pair stop close): never a plan's. Not stored. */
+    @Transient
+    private boolean systemOrder;
+
     /** For JPA only. */
     protected PaperOrder() {}
+
+    /** An order stored while a plan is applied carries the plan (RF-33); an order of the system never does. */
+    @PrePersist
+    void takePlanOfScope() {
+        if (planId == null && !systemOrder) {
+            planId = PlanOrderScope.current();
+        }
+    }
+
+    /**
+     * Marks the order as the system's own, so a {@link PlanOrderScope} open on the thread does not give it the plan.
+     * Called before it is first stored.
+     *
+     * <p>Rule: D-117; RF-33.
+     */
+    public PaperOrder bySystem() {
+        this.systemOrder = true;
+        return this;
+    }
 
     private PaperOrder(
             UUID userId,
@@ -501,12 +526,19 @@ public class PaperOrder extends BaseEntity {
         return order;
     }
 
-    /** Marks the order as placed by a triggered Futures conditional order. Called before it is first stored. */
+    /**
+     * Marks the order as placed by a triggered Futures conditional order, carrying the conditional order's plan: it
+     * triggers on the matching thread, outside the {@link PlanOrderScope} the plan was applied in (RF-33). Called before
+     * it is first stored.
+     */
     public PaperOrder placedBy(PaperOrder conditional) {
         if (!conditional.getOrderType().isFuturesConditional() || marketType != MarketType.FUTURES) {
             throw new IllegalArgumentException("only a Futures conditional order places a Futures order");
         }
         this.parentOrderId = conditional.getId();
+        if (planId == null) {
+            this.planId = conditional.getPlanId();
+        }
         return this;
     }
 

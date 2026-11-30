@@ -19,6 +19,7 @@ import com.cryptopilot.market.TradablePair;
 import com.cryptopilot.market.model.enums.MarketType;
 import com.cryptopilot.market.model.enums.SetupStyle;
 import com.cryptopilot.trading.OpenTrade;
+import com.cryptopilot.trading.PlanOrderPlacer;
 import com.cryptopilot.trading.TradeJournal;
 import com.cryptopilot.trading.calculator.EntryDeviationCalculator;
 import com.cryptopilot.trading.calculator.PlanValidityRule;
@@ -32,7 +33,6 @@ import com.cryptopilot.trading.dto.response.PositionResponse;
 import com.cryptopilot.trading.dto.response.TradingPlanResponse;
 import com.cryptopilot.trading.dto.response.TradingPlanSummaryResponse;
 import com.cryptopilot.trading.entity.TradingPlan;
-import com.cryptopilot.trading.event.PositionOpened;
 import com.cryptopilot.trading.event.TradingPlanActivated;
 import com.cryptopilot.trading.event.TradingPlanCancelled;
 import com.cryptopilot.trading.event.TradingPlanWithdrawn;
@@ -50,7 +50,6 @@ import com.cryptopilot.trading.model.PlanSnapshot;
 import com.cryptopilot.trading.model.PlanTerms;
 import com.cryptopilot.trading.model.RiskInput;
 import com.cryptopilot.trading.model.RiskProfileLimits;
-import com.cryptopilot.trading.model.TrackedPosition;
 import com.cryptopilot.trading.model.enums.AnalysisTimeframe;
 import com.cryptopilot.trading.model.enums.Direction;
 import com.cryptopilot.trading.model.enums.EntryType;
@@ -136,9 +135,9 @@ public class TradingPlanServiceImpl implements TradingPlanService {
     /** The positions of filled plans, implemented by the journal's owner (D-119). */
     private final TradeJournal journal;
 
-    private final PositionOpener positions;
-
     private final PositionViews positionViews;
+    /** The demo account's orders a plan is carried out with, implemented by paper trading (RF-33, D-117). */
+    private final ObjectProvider<PlanOrderPlacer> orderPlacer;
 
     @Override
     @Transactional(readOnly = true)
@@ -160,7 +159,7 @@ public class TradingPlanServiceImpl implements TradingPlanService {
         Instant now = clock.instant();
         boolean activate = Boolean.TRUE.equals(request.activate());
         if (activate) {
-            activePlanLock.lock(userId);
+            lockForActivation(userId);
         }
         PlanTerms terms = terms(request);
         if (activate) {
@@ -177,9 +176,10 @@ public class TradingPlanServiceImpl implements TradingPlanService {
         TradingPlan plan = TradingPlan.draft(userId, request.pairId(), calculated, details);
         if (activate) {
             requireRoomForAnActivePlan(userId, exposure);
-            activate(plan, calculated, now, last, gate, Boolean.TRUE.equals(request.confirmDeviation()));
+            requireSymbolFree(userId, request.pairId(), terms.market(), plan.getId());
+            activate(plan, calculated, now, gate, Boolean.TRUE.equals(request.confirmDeviation()));
         }
-        return detail(store(plan));
+        return saved(plan, activate);
     }
 
     @Override
@@ -188,7 +188,7 @@ public class TradingPlanServiceImpl implements TradingPlanService {
         Instant now = clock.instant();
         boolean activate = Boolean.TRUE.equals(request.activate());
         if (activate) {
-            activePlanLock.lock(userId);
+            lockForActivation(userId);
         }
         TradingPlan plan = owned(userId, planId);
         if (!plan.isEditable()) {
@@ -206,16 +206,17 @@ public class TradingPlanServiceImpl implements TradingPlanService {
         plan.updateDraft(calculated, details);
         if (activate) {
             requireRoomForAnActivePlan(userId, exposure);
-            activate(plan, calculated, now, last, gate, Boolean.TRUE.equals(request.confirmDeviation()));
+            requireSymbolFree(userId, plan.getPairId(), terms.market(), plan.getId());
+            activate(plan, calculated, now, gate, Boolean.TRUE.equals(request.confirmDeviation()));
         }
-        return detail(store(plan));
+        return saved(plan, activate);
     }
 
     @Override
     @Transactional
     public TradingPlanResponse activate(UUID userId, UUID planId, boolean confirmDeviation) {
         Instant now = clock.instant();
-        activePlanLock.lock(userId);
+        lockForActivation(userId);
         TradingPlan plan = owned(userId, planId);
         health.requireTrading(plan.getMarket());
         if (!plan.getStatus().canTransitionTo(PlanStatus.ACTIVE)) {
@@ -231,23 +232,32 @@ public class TradingPlanServiceImpl implements TradingPlanService {
         CalculatedPlan calculated = calculate(userId, pair, terms(plan), false, last, exposure, gate);
         // After the calculation and its entitlement check, which answers MSG29 before a missing price answers 503.
         requireValidAtActivation(plan, last);
-        activate(plan, calculated, now, last, gate, confirmDeviation);
-        return detail(store(plan));
+        requireSymbolFree(userId, plan.getPairId(), plan.getMarket(), plan.getId());
+        activate(plan, calculated, now, gate, confirmDeviation);
+        return saved(plan, true);
     }
 
     @Override
     @Transactional
     public TradingPlanResponse cancel(UUID userId, UUID planId) {
-        // Row lock: a fill committing first is seen here as EXECUTED, so the loser gets MSG43, not a lost update.
+        // Paper lock, then the row lock, as a fill takes them (NSF-07): a fill committing first is seen here as
+        // EXECUTED, so the loser gets MSG43, neither a lost update nor a deadlock.
+        orderPlacer.getObject().lockAccount(userId);
         TradingPlan plan = plans.findForUpdate(planId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("TradingPlan", planId));
-        if (plan.getStatus() == PlanStatus.ACTIVE) {
+        boolean waiting = plan.getStatus() == PlanStatus.ACTIVE;
+        if (waiting) {
             // D-159 (Q1): a waiting plan stays while its market is paused, as the replay may still fill it.
             health.requireTrading(plan.getMarket());
         }
         plan.cancel(clock.instant());
         events.publishEvent(new TradingPlanCancelled(plan.getId(), plan.getMarket(), plan.getPairId()));
-        return detail(plans.save(plan));
+        TradingPlan stored = plans.save(plan);
+        if (waiting) {
+            // RF-33: the entry order waiting in the paper book goes with the plan.
+            orderPlacer.getObject().cancel(userId, planId);
+        }
+        return detail(stored);
     }
 
     @Override
@@ -303,32 +313,19 @@ public class TradingPlanServiceImpl implements TradingPlanService {
     }
 
     /**
-     * Saves the plan. A plan that filled at activation is written at once and its position opened in the journal in
-     * this transaction, so the fill and its record commit or roll back together (BR-34); after the commit the
-     * matching engine adds the position to its exit books ({@link PositionOpened}).
-     *
-     * <p>Rule: BR-33, BR-34, BR-35; D-119.
+     * Saves the plan; one just activated has its paper orders placed in this transaction (RF-33), so a refusal of the
+     * order paths rolls the activation back (BR-71). A MARKET entry fills at once and its fill sets the plan
+     * EXECUTED, so the plan is read again for the answer.
      */
-    private TradingPlan store(TradingPlan plan) {
-        if (plan.getStatus() != PlanStatus.EXECUTED) {
-            return plans.save(plan);
+    private TradingPlanResponse saved(TradingPlan plan, boolean activated) {
+        TradingPlan stored = plans.save(plan);
+        if (!activated) {
+            return detail(stored);
         }
-        TradingPlan stored = plans.saveAndFlush(plan);
-        TrackedPosition position = positions.open(stored);
-        events.publishEvent(new PositionOpened(
-                position.positionId(),
-                position.planId(),
-                position.userId(),
-                position.market(),
-                position.pairId(),
-                position.direction(),
-                position.entryPrice(),
-                position.entryTime(),
-                position.stopLoss(),
-                position.takeProfit(),
-                position.liquidationPrice(),
-                position.version()));
-        return stored;
+        // Written before the orders that name it (the plan id of a paper order).
+        plans.flush();
+        orderPlacer.getObject().place(TradingPlanApiImpl.termsOf(stored));
+        return detail(plans.findById(stored.getId()).orElseThrow());
     }
 
     /** The plan in full and, once it is EXECUTED, the position it opened (UC-20), see {@link PositionViews}. */
@@ -488,9 +485,37 @@ public class TradingPlanServiceImpl implements TradingPlanService {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
+    /** The D-63 lock, then the paper lock, before the plan row is written: the order {@link UserLock} gives. */
+    private void lockForActivation(UUID userId) {
+        activePlanLock.lock(userId);
+        orderPlacer.getObject().lockAccount(userId);
+    }
+
     /** {@code ACTIVE_PLAN_MAX} counts ACTIVE plans and open positions together (BR-62); MSG27 when it is reached. */
     private void requireRoomForAnActivePlan(UUID userId, OpenExposure exposure) {
         entitlements.requireWithinLimit(userId, Feature.ACTIVE_PLAN_MAX, exposure.usedPlanSlots());
+    }
+
+    /**
+     * One Futures plan at a time per pair (MSG58): the demo account is one-way, so a plan would merge into a paper
+     * position or order on the pair, or into another plan's, ACTIVE or EXECUTED with its position open. Spot plans of
+     * a pair may stand side by side: each sale closes its own plan's record first (BM04 DS-01g holds two on BTCUSDT).
+     *
+     * <p>Rule: BR-62; D-117; RF-33.
+     */
+    private void requireSymbolFree(UUID userId, UUID pairId, MarketType marketType, UUID planId) {
+        if (marketType != MarketType.FUTURES) {
+            return;
+        }
+        UUID self = planId == null ? NO_PLAN : planId;
+        List<UUID> executed = plans.findOtherExecutedIds(userId, pairId, marketType, self);
+        boolean otherPlan = plans.existsOtherActive(userId, pairId, marketType, self)
+                || !executed.isEmpty() && journal.positionStatuses(executed).containsValue(PositionStatus.OPEN);
+        if (otherPlan || orderPlacer.getObject().holdsFuturesPair(userId, pairId)) {
+            throw new BusinessException(
+                    ErrorCode.PLAN_SYMBOL_IN_USE,
+                    "pair " + pairId + " on " + marketType + " is in use on the demo account of " + userId);
+        }
     }
 
     private TradingPlan owned(UUID userId, UUID planId) {
@@ -684,43 +709,20 @@ public class TradingPlanServiceImpl implements TradingPlanService {
     }
 
     /**
-     * Activates the plan and fills its entry at once when it is MARKET, or when it is LIMIT and the current last price
-     * already reaches it (BR-33); otherwise it waits for the matching engine. A MARKET entry fills at the price the
-     * activation was calculated with: the last price on both markets (D-111 E2/E3), moved by the slippage. A LIMIT
-     * fills at the last price moved by the slippage, but never past its limit (D-112 note). A fill at activation took
-     * liquidity, so it is TAKER (D-111 E1, E5).
-     * A STOP waits: the matching engine triggers it (one already triggered was refused). The journal record of the
-     * fill is opened when the plan is stored, see {@link #store}. The setup score of the moment is kept beside the plan,
-     * see {@link #recordSetupScore}. {@code last} is the request's one read of the last price, see
-     * {@link #lastPriceRead}. A MARKET entry in the confirmation band of BR-69 needs {@code confirmDeviation}, asked
+     * Activates the plan (BR-32). It is not filled here: {@link #saved} places its paper orders, and the entry order
+     * sets it EXECUTED when it fills (RF-33). The setup score of the moment is kept beside the plan, see
+     * {@link #recordSetupScore}. A MARKET entry in the confirmation band of BR-69 needs {@code confirmDeviation}, asked
      * for after the plan's other checks so the Trader never confirms a plan that is then refused, and before anything
      * changes.
      */
     private void activate(
-            TradingPlan plan,
-            CalculatedPlan calculated,
-            Instant now,
-            Optional<BigDecimal> last,
-            MarketEntryGate gate,
-            boolean confirmDeviation) {
+            TradingPlan plan, CalculatedPlan calculated, Instant now, MarketEntryGate gate, boolean confirmDeviation) {
         plan.requireActivatable(calculated.calculation(), calculated.warnings(), now);
         gate.requireConfirmed(calculated, confirmDeviation);
         plan.activate(calculated.calculation(), calculated.warnings(), now);
         recordSetupScore(plan, now);
-        Optional<BigDecimal> fillPrice = plan.getEntryType() == EntryType.STOP
-                ? Optional.empty()
-                : EntryFillRule.atActivation(
-                                plan.getEntryType(),
-                                plan.getDirection(),
-                                plan.getEntryPrice(),
-                                fillDecisionPrice(plan, last))
-                        .map(price -> takerFill(plan, price, calculated));
-        if (fillPrice.isPresent()) {
-            plan.markExecuted(now, fillPrice.get(), LiquidityRole.TAKER);
-            log.info("NSF-07 plan {} filled at activation at {}", plan.getId(), fillPrice.get());
-        } else {
-            publishActivated(plan);
-        }
+        // RF-33 (DEF-05): an active plan is filled only by the paper order it is applied with, never here.
+        publishActivated(plan);
     }
 
     /**
@@ -753,33 +755,6 @@ public class TradingPlanServiceImpl implements TradingPlanService {
                         : BigDecimal.valueOf(reading.score()).setScale(2),
                 reading.preset());
     }
-
-    /**
-     * The price a fill at activation pays. MARKET: the price it was calculated with, which already holds the slippage
-     * (D-112 R6). LIMIT: the last price moved by {@code SLIPPAGE_BPS}, read for this fill, and capped at the limit.
-     *
-     * <p>Rule: BR-33, BR-36; D-111 E5; D-112 R6 and its note.
-     */
-    private BigDecimal takerFill(TradingPlan plan, BigDecimal price, CalculatedPlan calculated) {
-        if (plan.getEntryType() == EntryType.MARKET) {
-            return price;
-        }
-        return SlippageCalculator.marketableLimitFill(
-                price,
-                plan.getEntryPrice(),
-                plan.getDirection(),
-                settings.integer(SLIPPAGE_BPS),
-                calculated.calculation().plan().filters().tickSize());
-    }
-
-    /**
-     * MARKET: the price the activation was just calculated with. LIMIT: the last price the validity checks read, or
-     * empty when the cache held no current one; the entry then waits for the matching engine.
-     */
-    private static Optional<BigDecimal> fillDecisionPrice(TradingPlan plan, Optional<BigDecimal> last) {
-        return plan.getEntryType() == EntryType.MARKET ? Optional.of(plan.getEntryPrice()) : last;
-    }
-
     /**
      * The price a MARKET entry executes at: the last trade price, on Futures the close of the latest 1-minute candle
      * update, only while the cache holds a current one. The mark price stays for liquidation and unrealized P/L.

@@ -5,18 +5,17 @@ import com.cryptopilot.journal.model.PlanPosition;
 import com.cryptopilot.journal.repository.LevelChangeLog;
 import com.cryptopilot.journal.repository.TradingJournalRepository;
 import com.cryptopilot.trading.OpenTrade;
-import com.cryptopilot.trading.PositionExcursion;
-import com.cryptopilot.trading.PositionLevelChange;
 import com.cryptopilot.trading.PositionLevels;
 import com.cryptopilot.trading.RecordedPosition;
+import com.cryptopilot.trading.SimulatedFillLearning;
 import com.cryptopilot.trading.SimulatedLevelChange;
-import com.cryptopilot.trading.SimulatedTradeClosing;
-import com.cryptopilot.trading.SimulatedTradeOpening;
+import com.cryptopilot.trading.SpotExitPrice;
 import com.cryptopilot.trading.TradeJournal;
 import com.cryptopilot.trading.model.enums.PositionStatus;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.Collection;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -27,6 +26,7 @@ import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,71 +53,8 @@ public class PersistentTradeJournal implements TradeJournal {
     private final TradingJournalRepository records;
     private final LevelChangeLog levelChanges;
     private final Clock clock;
-
-    /** Joins the fill's transaction and never starts one: a record without its fill must not commit. */
-    @Override
-    @Transactional(propagation = Propagation.MANDATORY)
-    public OpenTrade openSimulatedTrade(SimulatedTradeOpening opening) {
-        TradingJournal record = records.saveAndFlush(TradingJournal.openSimulated(opening));
-        log.info("BR-34 journal {} opened for plan {} at {}", record.getId(), opening.planId(), opening.entryPrice());
-        return record.toOpenTrade();
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public List<OpenTrade> openSimulatedTrades() {
-        return records.findOpenSimulated().stream()
-                .map(TradingJournal::toOpenTrade)
-                .toList();
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public Optional<OpenTrade> openTrade(UUID positionId) {
-        return records.findOpenSimulated(positionId).map(TradingJournal::toOpenTrade);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public Optional<OpenTrade> openTradeOfPlan(UUID planId) {
-        return records.findOpenSimulatedOfPlan(planId).map(TradingJournal::toOpenTrade);
-    }
-
-    /** Joins the exit's transaction and never starts one: the close and its event commit together. */
-    @Override
-    @Transactional(propagation = Propagation.MANDATORY)
-    public boolean closeSimulatedTrade(SimulatedTradeClosing closing) {
-        boolean closed = records.closeIfOpen(
-                        closing.positionId(),
-                        closing.version(),
-                        closing.exitPrice(),
-                        closing.exitTime(),
-                        closing.reason().name(),
-                        closing.realizedPnl(),
-                        closing.feeAmount(),
-                        closing.fundingFeeAmount(),
-                        closing.fundingIncomplete(),
-                        MissingFundingTimes.literal(closing.missingFundingTimes()),
-                        closing.excursion() == null ? null : closing.excursion().adverse(),
-                        closing.excursion() == null ? null : closing.excursion().favorable(),
-                        clock.instant())
-                == 1;
-        if (closed) {
-            log.info(
-                    "BR-35 journal {} closed by {} at {}{}",
-                    closing.positionId(),
-                    closing.reason(),
-                    closing.exitPrice(),
-                    closing.fundingIncomplete() ? ", funding incomplete" : "");
-        }
-        return closed;
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public Set<UUID> openPositionPlans(UUID userId) {
-        return new HashSet<>(records.findOpenPlanIds(userId));
-    }
+    /** Closes a plan's Spot rest below the step; provided, as the fill journal reads the plans through trading. */
+    private final ObjectProvider<PaperFillJournal> fills;
 
     @Override
     @Transactional(readOnly = true)
@@ -176,17 +113,34 @@ public class PersistentTradeJournal implements TradeJournal {
         return records.findByPlanId(planId).map(record -> record.toLevels(levelChanges.of(record.getId())));
     }
 
+    /** Joins the fill's transaction and never starts one: the fill and its learning data commit together. */
     @Override
-    @Transactional(readOnly = true)
-    public Map<UUID, List<PositionLevelChange>> openLevelChanges() {
-        return levelChanges.ofOpenSimulated();
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<UUID> recordFillLearning(UUID planId, SimulatedFillLearning learning) {
+        return records.findByPlanId(planId).map(record -> {
+            record.recordFillLearning(learning);
+            return record.getId();
+        });
+    }
+
+    /** Joins the caller's transaction: the close of the plan's position and of its record commit together. */
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void closeRemainder(UUID positionId, SpotExitPrice exit, Instant at) {
+        fills.getObject().closeRemainder(positionId, exit, at);
     }
 
     @Override
-    @Transactional
-    public void widenExcursions(Collection<PositionExcursion> excursions) {
-        for (PositionExcursion excursion : excursions) {
-            records.widenExcursionIfOpen(excursion.positionId(), excursion.adverse(), excursion.favorable());
-        }
+    @Transactional(readOnly = true)
+    public Set<UUID> openSpotPairs(UUID userId) {
+        return records.findOpenPaperSpotOf(userId).stream()
+                .map(TradingJournal::getPairId)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void closeSpotOnReset(UUID userId, Map<UUID, SpotExitPrice> prices, Instant at) {
+        fills.getObject().closeSpotOnReset(userId, prices, at);
     }
 }

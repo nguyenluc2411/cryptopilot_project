@@ -73,7 +73,13 @@ class MarketTestToolApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[*].name")
                         .value(org.hamcrest.Matchers.contains(
-                                "btc_hold_60000", "btc_liq", "btc_near_liq", "eth_alert", "eth_hold_3010")))
+                                "btc_hold_60000",
+                                "btc_liq",
+                                "btc_near_liq",
+                                "btc_tp",
+                                "eth_alert",
+                                "eth_hold_3010",
+                                "eth_spot")))
                 .andExpect(jsonPath("$[1].market").value("FUTURES"))
                 .andExpect(jsonPath("$[1].symbol").value("BTCUSDT"))
                 .andExpect(jsonPath("$[1].lengthSeconds").value(60))

@@ -51,7 +51,10 @@ import org.slf4j.LoggerFactory;
  *
  * <p>{@link AlertTriggerService} is a test double, the books run on a test clock, and the partitions run on real
  * threads. A test learns that an update has been evaluated from a <i>probe</i>: a level alert that fires on every
- * evaluation, so waiting for its n-th trigger with Mockito's {@code timeout()} replaces sleeping.
+ * evaluation, so waiting for its n-th trigger with Mockito's {@code timeout()} replaces sleeping. A probe fires before
+ * the pair's other hits (a level at 0 comes first in its book), so a price is settled only once a <i>barrier</i> fires
+ * too: the probe of a second pair signalled right after it on the same single partition, evaluated after every hit of
+ * the first pair has been recorded.
  *
  * <p>Rule: NSF-06, BR-19, BR-20; SRS 3.4.4; TECHNICAL_DESIGN 7.9; D-87, D-88, D-89.
  *
@@ -64,6 +67,7 @@ class AlertEngineTest {
 
     private static final Instant T0 = Instant.parse("2026-10-05T08:10:00Z");
     private static final UUID PAIR = UUID.fromString("019b76da-a800-7000-8000-00000000c002");
+    private static final UUID BARRIER_PAIR = UUID.fromString("019b76da-a800-7000-8000-00000000c0ff");
     private static final long WAIT = Duration.ofSeconds(5).toMillis();
 
     private final MutableTestClock clock = new MutableTestClock(T0);
@@ -87,7 +91,12 @@ class AlertEngineTest {
             1,
             1);
 
+    /** The probe of a second pair: its trigger means the price signalled before it has been fully recorded. */
+    private final PriceAlert barrier =
+            alert(UUID.randomUUID(), BARRIER_PAIR, ConditionOperator.GREATER_THAN, "0", TriggerMode.EVERY_TIME, 1);
+
     private int probed;
+    private int barriers;
     private int futuresProbed;
     private AlertEngine engine;
 
@@ -282,7 +291,7 @@ class AlertEngineTest {
         // The edit's refresh runs while the snapshot is read, so the snapshot is applied after it.
         when(triggers.activePriceAlerts()).thenAnswer(invocation -> {
             engine.onAlertsChanged(AlertsChanged.of(loaded.alertId()));
-            return List.of(loaded, probe);
+            return List.of(loaded, probe, barrier);
         });
         engine.start();
 
@@ -772,6 +781,7 @@ class AlertEngineTest {
     private void startWith(PriceAlert... alerts) {
         List<PriceAlert> held = new ArrayList<>(List.of(alerts));
         held.add(probe);
+        held.add(barrier);
         when(triggers.activePriceAlerts()).thenReturn(held);
         when(triggers.tryTrigger(any())).thenReturn(true);
         engine = new AlertEngine(triggers, properties(1000), clock, recordingThreads());
@@ -782,6 +792,7 @@ class AlertEngineTest {
     private void price(String close) {
         clock.advance(Duration.ofMinutes(1));
         engine.onMinuteKline(kline(PAIR, close, now()));
+        settle();
         verify(triggers, timeout(WAIT).times(++probed)).tryTrigger(argThat(hitOf(probe)));
     }
 
@@ -790,7 +801,14 @@ class AlertEngineTest {
         clock.advance(Duration.ofMinutes(1));
         BigDecimal price = new BigDecimal(close);
         engine.onMinuteKline(new MinuteKline(MarketType.FUTURES, PAIR, T0, price, price, price, false, now()));
+        settle();
         verify(triggers, timeout(WAIT).times(++futuresProbed)).tryTrigger(argThat(hitOf(futuresProbe)));
+    }
+
+    /** Signals the barrier pair behind the last price and waits until the partition has evaluated it. */
+    private void settle() {
+        engine.onMinuteKline(kline(BARRIER_PAIR, "1", now()));
+        verify(triggers, timeout(WAIT).times(++barriers)).tryTrigger(argThat(hitOf(barrier)));
     }
 
     /** Moves the clock, sends a price that meets the alert, and returns once the refusal has been handled. */

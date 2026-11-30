@@ -28,9 +28,10 @@ public class PaperPnlQueries {
     private final JdbcClient sql;
 
     /**
-     * What came into a wallet by transfer, less what left it, on each UTC day from {@code from} on, in USDT: a transfer
-     * moves worth between the wallets and is not a gain or a loss of either. Only USDT is transferred (the Futures
-     * wallet holds USDT only).
+     * What came into a wallet by transfer or by reset, less what left it, on each UTC day from {@code from} on, in
+     * USDT: a transfer moves worth between the wallets, and a reset sets both wallets back to their grants (each
+     * wallet takes its own worth after less its worth before), so neither is a gain or a loss. Only USDT is
+     * transferred (the Futures wallet holds USDT only).
      */
     @Transactional(readOnly = true)
     public Map<LocalDate, BigDecimal> transfersIn(UUID userId, WalletType wallet, LocalDate from) {
@@ -41,12 +42,20 @@ public class PaperPnlQueries {
                           join coin c on c.coin_id = e.coin_id
                          where e.user_id = :userId and e.wallet_type = :wallet and e.entry_type = 'TRANSFER'
                            and c.symbol = 'USDT' and e.created_at >= :from
+                         group by 1
+                        union all
+                        select (r.reset_at at time zone 'UTC')::date as day,
+                               sum(case when :wallet = 'SPOT'
+                                        then r.worth_after_spot_amount - r.worth_before_spot_amount
+                                        else r.worth_after_futures_amount - r.worth_before_futures_amount end) as amount
+                          from wallet_reset r
+                         where r.user_id = :userId and r.reset_at >= :from
                          group by 1""")
                 .param("userId", userId)
                 .param("wallet", wallet.name())
                 .param("from", Timestamp.from(from.atStartOfDay().toInstant(java.time.ZoneOffset.UTC)))
                 .query((row, n) -> {
-                    byDay.put(row.getObject("day", LocalDate.class), row.getBigDecimal("amount"));
+                    byDay.merge(row.getObject("day", LocalDate.class), row.getBigDecimal("amount"), BigDecimal::add);
                     return null;
                 })
                 .list();

@@ -44,7 +44,7 @@ public class PlanExpiryJob {
     /** One run; a failure is logged and left for the next run. */
     public void run() {
         try {
-            int expired = expiry.expireDue(properties.batchSize());
+            int expired = expiry.expireDue(properties.batchSize(), properties.maxBatches());
             if (expired > 0) {
                 log.info("NSF-09 expired {} plans", expired);
             }

@@ -4,7 +4,6 @@ import com.cryptopilot.market.model.enums.MarketType;
 import com.cryptopilot.trading.entity.TradingPlan;
 import com.cryptopilot.trading.model.TrackedEntry;
 import com.cryptopilot.trading.model.enums.InvalidationReason;
-import com.cryptopilot.trading.model.enums.LiquidityRole;
 import com.cryptopilot.trading.model.enums.PlanStatus;
 import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
@@ -34,10 +33,10 @@ public interface TradingPlanRepository extends Repository<TradingPlan, UUID> {
     TradingPlan save(TradingPlan plan);
 
     /**
-     * As {@link #save}, and writes the plan at once: a plan that filled at activation must be stored before the journal
-     * inserts the record that refers to it (BR-34).
+     * Writes what is saved at once: a plan being activated is stored before the paper orders that name it (RF-33,
+     * the plan id of a paper order).
      */
-    TradingPlan saveAndFlush(TradingPlan plan);
+    void flush();
 
     @Transactional(readOnly = true)
     Optional<TradingPlan> findById(UUID id);
@@ -53,6 +52,11 @@ public interface TradingPlanRepository extends Repository<TradingPlan, UUID> {
     @Query("select p from TradingPlan p where p.id = :id and p.userId = :userId")
     Optional<TradingPlan> findForUpdate(UUID id, UUID userId);
 
+    /** The plan, row-locked until the transaction ends: a paper fill of its entry and a cancel are serialized. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select p from TradingPlan p where p.id = :id")
+    Optional<TradingPlan> lockById(UUID id);
+
     /**
      * The ACTIVE plans of one pair's market, row-locked until the transaction ends, so a fill in progress finishes
      * first and its plan is then seen as EXECUTED, not cancelled (BR-59, NSF-07).
@@ -67,6 +71,20 @@ public interface TradingPlanRepository extends Repository<TradingPlan, UUID> {
     @Query("select count(p) from TradingPlan p where p.userId = :userId"
             + " and p.status = com.cryptopilot.trading.model.enums.PlanStatus.ACTIVE")
     long countActive(UUID userId);
+
+    /** Whether the user has an ACTIVE plan on the pair's market other than {@code excluded} (RF-33). */
+    @Transactional(readOnly = true)
+    @Query("select count(p) > 0 from TradingPlan p where p.userId = :userId and p.pairId = :pairId"
+            + " and p.market = :market and p.id <> :excluded"
+            + " and p.status = com.cryptopilot.trading.model.enums.PlanStatus.ACTIVE")
+    boolean existsOtherActive(UUID userId, UUID pairId, MarketType market, UUID excluded);
+
+    /** The user's EXECUTED plans on the pair's market other than {@code excluded}: those that may hold a position. */
+    @Transactional(readOnly = true)
+    @Query("select p.id from TradingPlan p where p.userId = :userId and p.pairId = :pairId"
+            + " and p.market = :market and p.id <> :excluded"
+            + " and p.status = com.cryptopilot.trading.model.enums.PlanStatus.EXECUTED")
+    List<UUID> findOtherExecutedIds(UUID userId, UUID pairId, MarketType market, UUID excluded);
 
     /** The risk amount of the user's ACTIVE plans other than {@code excluded}, in USDT (BR-29 TOTAL_OPEN_RISK). */
     @Transactional(readOnly = true)
@@ -106,21 +124,7 @@ public interface TradingPlanRepository extends Repository<TradingPlan, UUID> {
             Pageable pageable);
 
     /**
-     * Compare-and-set ACTIVE to EXECUTED, with the fill time, price and liquidity role (BR-36): exactly one of two
-     * racing writers sees {@code 1}. The version is raised, so a cancel that loaded the plan before this update fails
-     * its optimistic lock instead of overwriting the fill.
-     *
-     * @return 1 when the plan was ACTIVE and is now EXECUTED, otherwise 0
-     */
-    @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("update TradingPlan p set p.status = com.cryptopilot.trading.model.enums.PlanStatus.EXECUTED,"
-            + " p.executedAt = :at, p.fillPrice = :price, p.fillLiquidity = :liquidity, p.updatedAt = :now,"
-            + " p.version = p.version + 1"
-            + " where p.id = :id and p.status = com.cryptopilot.trading.model.enums.PlanStatus.ACTIVE")
-    int executeIfActive(UUID id, Instant at, BigDecimal price, LiquidityRole liquidity, Instant now);
-
-    /**
-     * Compare-and-set ACTIVE to INVALIDATED, with the instant and the reason, as {@link #executeIfActive}: a plan
+     * Compare-and-set ACTIVE to INVALIDATED, with the instant and the reason: a plan
      * filled, cancelled or expired first is left unchanged (BR-68; D-111 M3).
      *
      * @return 1 when the plan was ACTIVE and is now INVALIDATED, otherwise 0
@@ -148,6 +152,16 @@ public interface TradingPlanRepository extends Repository<TradingPlan, UUID> {
     @Query("select p from TradingPlan p where p.status = com.cryptopilot.trading.model.enums.PlanStatus.ACTIVE"
             + " and p.expiresAt <= :now order by p.expiresAt, p.id")
     List<TradingPlan> findExpiring(Instant now, Limit limit);
+
+    /**
+     * As {@link #findExpiring}, after the plan at ({@code afterExpiresAt}, {@code afterId}) in that order: the next
+     * page of a run, so a plan left behind (a failure, a pause, a replay) never holds the ones after it back.
+     */
+    @Query("select p from TradingPlan p where p.status = com.cryptopilot.trading.model.enums.PlanStatus.ACTIVE"
+            + " and p.expiresAt <= :now"
+            + " and (p.expiresAt > :afterExpiresAt or (p.expiresAt = :afterExpiresAt and p.id > :afterId))"
+            + " order by p.expiresAt, p.id")
+    List<TradingPlan> findExpiringAfter(Instant now, Instant afterExpiresAt, UUID afterId, Limit limit);
 
     /**
      * Every waiting plan, for the matching books: the ACTIVE LIMIT and STOP plans with their entry and invalidation

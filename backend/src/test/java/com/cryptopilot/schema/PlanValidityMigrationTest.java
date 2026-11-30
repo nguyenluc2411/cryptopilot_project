@@ -141,7 +141,8 @@ class PlanValidityMigrationTest {
         UUID plan = insertPlan(trader, "LIMIT", "100", "ACTIVE");
         Map<String, Object> before = row(plan);
 
-        flyway("latest").migrate();
+        // Up to V78: V79 cancels an ACTIVE plan that never placed a paper order, as this seeded one is (RF-33).
+        flyway("78").migrate();
 
         Map<String, Object> after = row(plan);
         for (String column : new String[] {

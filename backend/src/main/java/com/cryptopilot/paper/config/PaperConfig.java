@@ -11,6 +11,7 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 @EnableConfigurationProperties({
     PaperAccountProperties.class,
+    PaperResetProperties.class,
     PaperOrderProperties.class,
     PaperMatchingProperties.class,
     PaperEquityProperties.class,

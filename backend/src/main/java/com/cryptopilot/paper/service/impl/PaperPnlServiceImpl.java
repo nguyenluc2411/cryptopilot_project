@@ -16,6 +16,7 @@ import com.cryptopilot.paper.model.enums.WalletType;
 import com.cryptopilot.paper.repository.PaperAccountRepository;
 import com.cryptopilot.paper.repository.PaperBalanceRepository;
 import com.cryptopilot.paper.repository.PaperEquitySnapshotRepository;
+import com.cryptopilot.paper.repository.PaperWalletResetRepository;
 import com.cryptopilot.paper.service.PaperPnlService;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -60,6 +61,7 @@ public class PaperPnlServiceImpl implements PaperPnlService {
     private final PaperBalanceRepository balances;
     private final PaperEquitySnapshotRepository snapshots;
     private final PaperEquity equity;
+    private final PaperWalletResetRepository resets;
     private final MarketApi market;
     private final TransactionTemplate transactions;
 
@@ -118,8 +120,11 @@ public class PaperPnlServiceImpl implements PaperPnlService {
         // TR-13: a coin without a current price is left out of the worth now, which is no loss of the day.
         Optional<PaperEquitySnapshot> start =
                 now.complete() ? snapshots.findByUserIdAndSnapshotDate(account.userId(), today) : Optional.empty();
-        BigDecimal todayPnl = start.map(
-                        snapshot -> Rounding.toAmount(now.total().subtract(snapshot.getTotalEquityAmount())))
+        // A reset today brought its difference in: it is no gain or loss of the day (D-86, Q-T5 revised).
+        BigDecimal broughtIn =
+                start.isPresent() ? resets.broughtInSince(account.userId(), equity.startOfToday()) : BigDecimal.ZERO;
+        BigDecimal todayPnl = start.map(snapshot -> Rounding.toAmount(
+                        now.total().subtract(snapshot.getTotalEquityAmount()).subtract(broughtIn)))
                 .orElse(null);
         BigDecimal todayPercent = start.filter(
                         snapshot -> snapshot.getTotalEquityAmount().signum() > 0)

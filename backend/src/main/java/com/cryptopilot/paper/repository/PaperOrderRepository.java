@@ -47,6 +47,14 @@ public interface PaperOrderRepository extends Repository<PaperOrder, UUID> {
     @Transactional(readOnly = true)
     Optional<PaperOrder> findByUserIdAndClientOrderId(UUID userId, String clientOrderId);
 
+    /** Whether an order placed with the plan still works or waits to be placed (RF-33). */
+    @Transactional(readOnly = true)
+    boolean existsByPlanIdAndOrderStatusIn(UUID planId, Collection<OrderStatus> statuses);
+
+    /** The orders a plan was applied with, oldest first (RF-33). */
+    @Transactional(readOnly = true)
+    List<PaperOrder> findByPlanIdOrderByCreatedAtAsc(UUID planId);
+
     /** The working GTD orders whose date has come, earliest first (TR-44). */
     @Transactional(readOnly = true)
     List<PaperOrder> findByGoodTillDateLessThanEqualAndOrderStatusInOrderByGoodTillDateAsc(
@@ -197,6 +205,10 @@ public interface PaperOrderRepository extends Repository<PaperOrder, UUID> {
     List<PaperOrder> findByIdIn(Collection<UUID> ids);
 
     /** How many of the account's orders of one pair on one market are in these statuses. */
+    /** How many of the user's orders on the market are in one of {@code statuses}: a wallet's working orders. */
+    long countByUserIdAndMarketTypeAndOrderStatusIn(
+            UUID userId, MarketType marketType, Collection<OrderStatus> statuses);
+
     long countByUserIdAndPairIdAndMarketTypeAndOrderStatusIn(
             UUID userId, UUID pairId, MarketType marketType, Collection<OrderStatus> statuses);
 

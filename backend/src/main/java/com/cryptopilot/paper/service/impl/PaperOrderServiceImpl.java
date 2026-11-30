@@ -134,6 +134,8 @@ public class PaperOrderServiceImpl implements PaperOrderService {
     private final ApplicationEventPublisher events;
     private final PaperUserFeed feed;
     private final Clock clock;
+    /** Protects a plan's partly filled entry that ended (RF-33, F4). */
+    private final PlanEntryProtection entryProtection;
 
     @Override
     @Transactional
@@ -372,6 +374,7 @@ public class PaperOrderServiceImpl implements PaperOrderService {
         order.cancel(at);
         feed.order(account, order);
         events.publishEvent(new PaperOrderCanceled(order.getId()));
+        entryProtection.entryEnded(account, order, at);
     }
 
     @Override

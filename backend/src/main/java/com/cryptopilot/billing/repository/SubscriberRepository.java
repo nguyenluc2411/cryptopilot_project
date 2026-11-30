@@ -7,6 +7,8 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import lombok.AccessLevel;
@@ -47,6 +49,22 @@ public class SubscriberRepository {
                         tiers.put(row.getObject("user_id", UUID.class), PlanTier.valueOf(row.getString("tier"))))
                 .list();
         return tiers;
+    }
+
+    /**
+     * When the Trader last paid for a subscription (a new one, a renewal or an upgrade), at or before {@code now}, while
+     * a subscription is held at {@code now}; empty on FREE.
+     */
+    public Optional<Instant> lastPaidAt(UUID userId, Instant now) {
+        return sql.sql("select max(o.paid_at) from subscription_order o where o.user_id = :user"
+                        + " and o.order_status = 'PAID' and o.paid_at <= :now"
+                        + " and exists (select 1 " + HELD + " and o.user_id = :user)")
+                .param("user", userId)
+                .param("now", Timestamp.from(now))
+                .query((row, index) -> row.getTimestamp(1))
+                .optional()
+                .filter(Objects::nonNull)
+                .map(Timestamp::toInstant);
     }
 
     /** The users whose highest tier at {@code now} is this one. */

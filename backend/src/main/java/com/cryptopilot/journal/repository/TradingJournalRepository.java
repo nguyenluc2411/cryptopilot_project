@@ -24,20 +24,9 @@ import org.springframework.transaction.annotation.Transactional;
  */
 public interface TradingJournalRepository extends Repository<TradingJournal, UUID> {
 
-    /**
-     * The monotonic merge of a stored most adverse and most favourable price with new ones, by the row's direction:
-     * PostgreSQL's {@code least} and {@code greatest} skip a null, so a missing new value keeps the stored one and a
-     * missing stored value takes the new one (BR-70).
-     */
-    String WIDEN_EXCURSIONS = "max_adverse_price = case direction when 'LONG'"
-            + " then least(max_adverse_price, cast(:adverse as numeric))"
-            + " else greatest(max_adverse_price, cast(:adverse as numeric)) end,"
-            + " max_favorable_price = case direction when 'LONG'"
-            + " then greatest(max_favorable_price, cast(:favorable as numeric))"
-            + " else least(max_favorable_price, cast(:favorable as numeric)) end";
-
     /** The rows of {@link #search}, for its page and its count; a result only ever matches a CLOSED row (BR-42). */
-    String SEARCHED_ROWS = " from trading_journal where user_id = :userId and trade_status in (:statuses)"
+    String SEARCHED_ROWS = " from trading_journal where user_id = :userId and not excluded_from_stats"
+            + " and trade_status in (:statuses)"
             + " and market_type in (:markets) and source in (:sources)"
             + " and entry_time >= :from and entry_time < :to"
             + " and (:anyPair = true or pair_id = :pairId)"
@@ -86,94 +75,28 @@ public interface TradingJournalRepository extends Repository<TradingJournal, UUI
     @Transactional(readOnly = true)
     Optional<TradingJournal> findByPlanId(UUID planId);
 
-    /** The plans of the user's OPEN SIMULATED records (BR-62); manual records are not positions the system holds. */
-    @Transactional(readOnly = true)
-    @Query("select j.planId from TradingJournal j where j.userId = :userId"
-            + " and j.status = com.cryptopilot.trading.model.enums.PositionStatus.OPEN"
-            + " and j.source = com.cryptopilot.journal.model.enums.TradeSource.SIMULATED")
-    List<UUID> findOpenPlanIds(UUID userId);
-
     /** The plan and position status of each record of these plans. */
     @Transactional(readOnly = true)
     @Query("select new com.cryptopilot.journal.model.PlanPosition(j.planId, j.status)"
             + " from TradingJournal j where j.planId in :planIds")
     List<PlanPosition> findStatuses(Collection<UUID> planIds);
 
-    /** Every OPEN SIMULATED record, oldest entry first: the positions the matching engine tracks. */
-    @Transactional(readOnly = true)
-    @Query("select j from TradingJournal j"
-            + " where j.status = com.cryptopilot.trading.model.enums.PositionStatus.OPEN"
-            + " and j.source = com.cryptopilot.journal.model.enums.TradeSource.SIMULATED order by j.entryTime, j.id")
-    List<TradingJournal> findOpenSimulated();
-
-    /** The record if it is an OPEN SIMULATED one. */
+    /** The record if it is an OPEN SIMULATED one, a plan's on the demo account included (RF-33). */
     @Transactional(readOnly = true)
     @Query("select j from TradingJournal j where j.id = :id"
             + " and j.status = com.cryptopilot.trading.model.enums.PositionStatus.OPEN"
             + " and j.source = com.cryptopilot.journal.model.enums.TradeSource.SIMULATED")
     Optional<TradingJournal> findOpenSimulated(UUID id);
 
-    /** The record of the plan if it is an OPEN SIMULATED one. */
-    @Transactional(readOnly = true)
-    @Query("select j from TradingJournal j where j.planId = :planId"
-            + " and j.status = com.cryptopilot.trading.model.enums.PositionStatus.OPEN"
-            + " and j.source = com.cryptopilot.journal.model.enums.TradeSource.SIMULATED")
-    Optional<TradingJournal> findOpenSimulatedOfPlan(UUID planId);
-
     /**
-     * Compare-and-set OPEN to CLOSED at one version, with the exit and the amounts: of two writers that read the same
-     * version, exactly one changes the row; the other, and a replay of the same exit, see 0. The missing funding times
-     * are a PostgreSQL array literal, or {@code null} for none; the extremes are merged as {@link #WIDEN_EXCURSIONS}
-     * does, or kept when {@code null}.
-     *
-     * @return 1 when the record was OPEN at that version and is now CLOSED, otherwise 0
+     * The user's OPEN SIMULATED records, oldest entry first: the positions whose current risk BR-29 counts and whose
+     * slots BR-62 keeps, those of plans carried out on the demo account included (RF-33).
      */
-    @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query(
-            value = "update trading_journal set trade_status = 'CLOSED', exit_price = :exitPrice,"
-                    + " exit_time = :exitTime, close_reason = :reason, realized_pnl = :realizedPnl,"
-                    + " fee_amount = :feeAmount, funding_fee_amount = :fundingFeeAmount,"
-                    + " funding_incomplete = :fundingIncomplete,"
-                    + " missing_funding_times = cast(:missingFundingTimes as timestamptz[]), "
-                    + WIDEN_EXCURSIONS
-                    + ", updated_at = :now, version = version + 1"
-                    + " where journal_id = :id and trade_status = 'OPEN' and source = 'SIMULATED'"
-                    + " and version = :version",
-            nativeQuery = true)
-    int closeIfOpen(
-            UUID id,
-            long version,
-            BigDecimal exitPrice,
-            Instant exitTime,
-            String reason,
-            BigDecimal realizedPnl,
-            BigDecimal feeAmount,
-            BigDecimal fundingFeeAmount,
-            boolean fundingIncomplete,
-            String missingFundingTimes,
-            BigDecimal adverse,
-            BigDecimal favorable,
-            Instant now);
-
-    /**
-     * Widens the extremes of an OPEN SIMULATED record, see {@link #WIDEN_EXCURSIONS}. The version and the levels stay,
-     * so a close or a change of the levels racing it is never refused; nor does {@code updated_at} move, as nothing the
-     * Trader changed did.
-     *
-     * @return 1 when the record was OPEN, otherwise 0
-     */
-    @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query(
-            value = "update trading_journal set " + WIDEN_EXCURSIONS
-                    + " where journal_id = :id and trade_status = 'OPEN' and source = 'SIMULATED'",
-            nativeQuery = true)
-    int widenExcursionIfOpen(UUID id, BigDecimal adverse, BigDecimal favorable);
-
-    /** The user's OPEN SIMULATED records, oldest entry first: the positions whose current risk BR-29 counts. */
     @Transactional(readOnly = true)
     @Query("select j from TradingJournal j where j.userId = :userId"
             + " and j.status = com.cryptopilot.trading.model.enums.PositionStatus.OPEN"
-            + " and j.source = com.cryptopilot.journal.model.enums.TradeSource.SIMULATED order by j.entryTime, j.id")
+            + " and j.source = com.cryptopilot.journal.model.enums.TradeSource.SIMULATED"
+            + " order by j.entryTime, j.id")
     List<TradingJournal> findOpenSimulatedOf(UUID userId);
 
     /**
@@ -316,11 +239,15 @@ public interface TradingJournalRepository extends Repository<TradingJournal, UUI
             nativeQuery = true)
     int deleteManual(UUID id, UUID userId);
 
-    /** The user's CLOSED SIMULATED records, the latest exit first (BR-70). */
+    /**
+     * The user's CLOSED SIMULATED records, the latest exit first (BR-70); a record V79 closed for the old engine is no
+     * trade and is left out.
+     */
     @Transactional(readOnly = true)
     @Query("select j from TradingJournal j where j.userId = :userId"
             + " and j.status = com.cryptopilot.trading.model.enums.PositionStatus.CLOSED"
             + " and j.source = com.cryptopilot.journal.model.enums.TradeSource.SIMULATED"
+            + " and j.excludedFromStats = false"
             + " order by j.exitTime desc, j.id desc")
     List<TradingJournal> findLatestClosedSimulated(UUID userId, Limit limit);
 
@@ -344,4 +271,123 @@ public interface TradingJournalRepository extends Repository<TradingJournal, UUI
                     + " where journal_id = :id and trade_status = 'CLOSED' and funding_incomplete",
             nativeQuery = true)
     int correctFunding(UUID id, BigDecimal amount, boolean incomplete, String missingFundingTimes, Instant now);
+
+    // ------------------------------------------------------------------------------------------
+    // Records of paper fills (RF-35)
+    // ------------------------------------------------------------------------------------------
+
+    /** The record a Spot buy order opened, or empty. */
+    @Transactional(readOnly = true)
+    Optional<TradingJournal> findByPaperOrderId(UUID paperOrderId);
+
+    /** The record that follows a paper Futures position, or empty. */
+    @Transactional(readOnly = true)
+    Optional<TradingJournal> findByPaperPositionId(UUID paperPositionId);
+
+    /** Whether the plan has a record already: a plan results in at most one trade. */
+    @Transactional(readOnly = true)
+    boolean existsByPlanId(UUID planId);
+
+    /**
+     * The OPEN Spot records of the pair a sale may take, in the order it takes them: a plan's sale its own record,
+     * then the demo orders' records; a sale without a plan the demo orders' records only. Never another plan's record,
+     * whose OCO still holds its coin. Oldest entry first within each group (BR-35, RF-35).
+     *
+     * <p>Reference: Harris, L. (2003). Trading and Exchanges, ch. 4 (matching sales to buy lots).
+     *
+     * @param planId the plan of the sale order, or {@code null}
+     */
+    @Transactional(readOnly = true)
+    @Query(
+            value = "select * from trading_journal where user_id = :userId and pair_id = :pairId"
+                    + " and trade_status = 'OPEN' and paper_order_id is not null"
+                    + " and (plan_id is null or plan_id = cast(:planId as uuid))"
+                    + " order by case when plan_id is null then 1 else 0 end, entry_time, journal_id",
+            nativeQuery = true)
+    List<TradingJournal> findOpenPaperSpot(UUID userId, UUID pairId, UUID planId);
+
+    /** The user's OPEN Spot records from paper buys, any pair: what a Spot wallet reset closes (D-86). */
+    @Transactional(readOnly = true)
+    @Query(
+            value = "select * from trading_journal where user_id = :userId and market_type = 'SPOT'"
+                    + " and trade_status = 'OPEN' and paper_order_id is not null order by entry_time, journal_id",
+            nativeQuery = true)
+    List<TradingJournal> findOpenPaperSpotOf(UUID userId);
+
+    /** A later fill of the same Spot buy order: the quantity grows and the entry becomes their average. */
+    @Modifying(flushAutomatically = true)
+    @Query(
+            value = "update trading_journal set"
+                    + " entry_price = (entry_price * quantity + :price * :quantity) / (quantity + :quantity),"
+                    + " quantity = quantity + :quantity,"
+                    + " entry_fee_amount = coalesce(entry_fee_amount, 0) + :fee,"
+                    + " updated_at = :now, version = version + 1"
+                    + " where journal_id = :id and trade_status = 'OPEN'",
+            nativeQuery = true)
+    int addToEntry(UUID id, BigDecimal price, BigDecimal quantity, BigDecimal fee, Instant now);
+
+    /** Part of a sale taken by an OPEN Spot record: what it closed, at what notional, realised and paid. */
+    @Modifying(flushAutomatically = true)
+    @Query(
+            value = "update trading_journal set exit_quantity = exit_quantity + :quantity,"
+                    + " exit_notional = exit_notional + :notional,"
+                    + " exit_realized_pnl = exit_realized_pnl + :realized,"
+                    + " exit_fee_amount = exit_fee_amount + :fee,"
+                    + " updated_at = :now, version = version + 1"
+                    + " where journal_id = :id and trade_status = 'OPEN'",
+            nativeQuery = true)
+    int addExit(UUID id, BigDecimal quantity, BigDecimal notional, BigDecimal realized, BigDecimal fee, Instant now);
+
+    /**
+     * Closes a Spot record sold out, less than one {@code step} of the pair left: its exit is the average of the sales,
+     * its fees the entry's and the sales'. A rest below the step is what no sale could take (TR-13 fee in the coin).
+     */
+    @Modifying(flushAutomatically = true)
+    @Query(
+            value = "update trading_journal set trade_status = 'CLOSED',"
+                    + " exit_price = round(exit_notional / exit_quantity, 12), exit_time = :exitTime,"
+                    + " close_reason = :reason, realized_pnl = exit_realized_pnl,"
+                    + " fee_amount = coalesce(entry_fee_amount, 0) + exit_fee_amount,"
+                    + " updated_at = :now, version = version + 1"
+                    + " where journal_id = :id and trade_status = 'OPEN' and exit_quantity > 0"
+                    + " and quantity - exit_quantity < :step",
+            nativeQuery = true)
+    int closeSoldOut(UUID id, BigDecimal step, Instant exitTime, String reason, Instant now);
+
+    /**
+     * An OPEN Futures record follows its position: the largest quantity, the average entry and the leverage; an
+     * opening fill adds its commission to the entry fee (RF-35).
+     *
+     * @param addedEntryFee the commission of the fill that added to the position, 0 for any other fill
+     */
+    @Modifying(flushAutomatically = true)
+    @Query(
+            value = "update trading_journal set quantity = :quantity, entry_price = :entryPrice,"
+                    + " leverage = :leverage, entry_fee_amount = coalesce(entry_fee_amount, 0) + :addedEntryFee,"
+                    + " updated_at = :now, version = version + 1"
+                    + " where journal_id = :id and trade_status = 'OPEN'",
+            nativeQuery = true)
+    int followPosition(
+            UUID id, BigDecimal quantity, BigDecimal entryPrice, int leverage, BigDecimal addedEntryFee, Instant now);
+
+    /** Closes a Futures record with its position's own exit figures. */
+    @Modifying(flushAutomatically = true)
+    @Query(
+            value = "update trading_journal set trade_status = 'CLOSED', quantity = :quantity,"
+                    + " entry_price = :entryPrice, exit_price = :exitPrice, exit_time = :exitTime,"
+                    + " close_reason = :reason, realized_pnl = :realizedPnl, fee_amount = :feeAmount,"
+                    + " funding_fee_amount = :fundingFeeAmount, updated_at = :now, version = version + 1"
+                    + " where journal_id = :id and trade_status = 'OPEN'",
+            nativeQuery = true)
+    int closePosition(
+            UUID id,
+            BigDecimal quantity,
+            BigDecimal entryPrice,
+            BigDecimal exitPrice,
+            Instant exitTime,
+            String reason,
+            BigDecimal realizedPnl,
+            BigDecimal feeAmount,
+            BigDecimal fundingFeeAmount,
+            Instant now);
 }

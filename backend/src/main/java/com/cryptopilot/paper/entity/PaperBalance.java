@@ -170,6 +170,17 @@ public class PaperBalance extends BaseEntity {
         }
     }
 
+    /**
+     * Starts the holding's cost again, as at the opening: the grant it holds again after a reset, at its price now, or
+     * not known ({@code null}) when the coin has no price (PT-R13 values it later).
+     */
+    public void restartCost(BigDecimal cost) {
+        if (cost != null && cost.signum() < 0) {
+            throw new IllegalArgumentException("cost must not be negative, was " + cost.toPlainString());
+        }
+        costBasisAmount = cost == null ? null : scaled(cost);
+    }
+
     /** An acquisition whose USDT cost is not known: the holding's cost is not known from now on (D-96). */
     public void addUnknownCost() {
         costBasisAmount = null;

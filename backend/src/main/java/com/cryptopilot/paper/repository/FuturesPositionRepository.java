@@ -64,4 +64,7 @@ public interface FuturesPositionRepository extends Repository<FuturesPosition, U
     List<UUID> findHeldPairIds();
 
     FuturesPosition save(FuturesPosition position);
+
+    /** How many of the user's Futures positions are in {@code status}. */
+    long countByUserIdAndPositionStatus(UUID userId, PositionStatus status);
 }

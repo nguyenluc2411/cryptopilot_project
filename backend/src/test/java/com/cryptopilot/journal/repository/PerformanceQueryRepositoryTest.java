@@ -280,6 +280,28 @@ class PerformanceQueryRepositoryTest {
         assertThat(statistics.detail(all()).largestLoss()).isEqualByComparingTo("-4");
     }
 
+    /**
+     * PR #120 review (3): a record V79 closed for the old plan engine (at its entry, losing its entry fee) is no trade
+     * of the Trader's: it stays out of the counts, the figures, the pairs and the equity curve.
+     */
+    @Test
+    void V79_aRecordClosedForTheOldEngine_isLeftOutOfTheFigures() {
+        closed(0).amounts("10", "1").insert(sql);
+        closed(1).amounts("0", "0.1").insert(sql);
+        sql.sql("update trading_journal set excluded_from_stats = true where user_id = ? and realized_pnl = 0")
+                .param(trader)
+                .update();
+
+        PerformanceCounts counts = statistics.counts(all());
+
+        assertThat(counts.trades()).isEqualTo(1);
+        assertThat(counts.losses()).isZero();
+        assertThat(counts.totalNetPnl()).isEqualByComparingTo("9");
+        assertThat(counts.totalFees()).isEqualByComparingTo("1");
+        assertThat(statistics.detail(all()).largestLoss()).isNull();
+        assertThat(statistics.equityCurve(all(), "Asia/Ho_Chi_Minh")).hasSize(1);
+    }
+
     @Test
     void D97_incompleteFunding_isCountedAsProvisional() {
         closed(0)
