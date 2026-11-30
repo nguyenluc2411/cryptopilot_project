@@ -37,6 +37,8 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.PageRequest;
 
@@ -356,6 +358,91 @@ class OrderReconciliationServiceImplTest {
         service.releasePending(trader);
 
         assertThat(statuses.get("CP-LOCAL")).isEqualTo(OrderStatus.EXPIRED);
+    }
+
+    /**
+     * DS-04b: the Trader came back from the gateway's page saying it was cancelled. The return address proves nothing,
+     * so the gateway is asked: SePay's "Hủy giao dịch" leaves its order AUTHENTICATION_NOT_NEEDED, so an order still
+     * awaiting payment is cancelled at the gateway first and only fails once nothing is payable. Invariants: a payment
+     * the gateway confirms is never failed; an order the gateway can still take payment for stays PENDING.
+     *
+     * <p>Rows: first answer, what the cancellation returns (null: not asked), the answer after a refused cancellation,
+     * the order's status afterwards.
+     */
+    @ParameterizedTest(name = "{0} / cancel {1} / then {2} -> {3}")
+    @CsvSource(
+            nullValues = "-",
+            value = {
+                "PAID,      -,     -,         PAID",
+                "CANCELLED, -,     -,         FAILED",
+                "AWAITING,  true,  -,         FAILED",
+                "UNKNOWN,   true,  -,         FAILED",
+                "AWAITING,  false, PAID,      PAID",
+                "AWAITING,  false, CANCELLED, FAILED",
+                "AWAITING,  false, AWAITING,  PENDING",
+                "AWAITING,  false, UNKNOWN,   PENDING",
+                "UNKNOWN,   false, AWAITING,  PENDING"
+            })
+    void DS04b_aTraderCancellingOnTheGatewayPage_failsTheOrderOnlyWhenTheGatewayConfirms(
+            GatewayLookup.State first, Boolean cancelled, GatewayLookup.State again, OrderStatus expected) {
+        for (String code : List.of("CP-BACK", "DUE-BACK")) {
+            statuses.put(code, OrderStatus.PENDING);
+            when(sepay.lookup(code)).thenReturn(answer(code, first), again == null ? null : answer(code, again));
+            if (cancelled != null) {
+                when(sepay.cancel(code)).thenReturn(cancelled);
+            }
+
+            assertThat(service.abandon(code)).as(code).isEqualTo(expected);
+
+            verify(sepay, cancelled == null ? never() : org.mockito.Mockito.times(1))
+                    .cancel(code);
+            verify(settlement, never()).expireIfDue(code);
+            verify(settlement, never()).withdraw(code);
+            if (expected == OrderStatus.FAILED) {
+                verify(settlement)
+                        .settle(org.mockito.ArgumentMatchers.argThat(r -> !r.paid()
+                                && r.orderCode().equals(code)
+                                && r.responseCode().equals(OrderReconciliationServiceImpl.CANCELLED)));
+            }
+        }
+    }
+
+    /** DS-04b: an order already settled or expired is left alone and its gateway is not asked. */
+    @Test
+    void DS04b_cancellingAnOrderNoLongerPending_changesNothing() {
+        for (OrderStatus status : List.of(OrderStatus.PAID, OrderStatus.FAILED, OrderStatus.EXPIRED)) {
+            statuses.put("CP-" + status, status);
+
+            assertThat(service.abandon("CP-" + status)).isEqualTo(status);
+        }
+        verify(sepay, never()).lookup(anyString());
+        verify(sepay, never()).cancel(anyString());
+        verify(settlement, never()).settle(any());
+    }
+
+    /** DS-04b: without the gateway's word the order stays PENDING; it expires when due like any other (BR-54). */
+    @Test
+    void DS04b_cancellingWithoutTheGatewaysWord_leavesTheOrderPending() {
+        assertThatExceptionOfType(ResourceNotFoundException.class).isThrownBy(() -> service.abandon("CP-NONE"));
+
+        statuses.put("CP-DOWN", OrderStatus.PENDING);
+        when(sepay.lookup("CP-DOWN")).thenThrow(new GatewayUnavailableException("timeout"));
+        assertThatExceptionOfType(BusinessException.class)
+                .isThrownBy(() -> service.abandon("CP-DOWN"))
+                .satisfies(e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.PAYMENT_GATEWAY_UNAVAILABLE));
+        assertThat(statuses.get("CP-DOWN")).isEqualTo(OrderStatus.PENDING);
+
+        when(sepay.configured()).thenReturn(false);
+        statuses.put("DUE-LOCAL", OrderStatus.PENDING);
+        assertThat(service.abandon("DUE-LOCAL")).isEqualTo(OrderStatus.PENDING);
+        verify(settlement, never()).settle(any());
+    }
+
+    private static GatewayLookup answer(String code, GatewayLookup.State state) {
+        return state == GatewayLookup.State.PAID
+                ? GatewayLookup.paid(new PaymentResult(
+                        GatewayCode.SEPAY, code, true, new BigDecimal("99000"), "TX", "CAPTURED", "{}"))
+                : GatewayLookup.of(state);
     }
 
     /** An order whose window closed a minute ago when its code starts with DUE, still open for 10 minutes otherwise. */

@@ -38,6 +38,14 @@ public interface BillingService {
     /** One of the Trader's orders, by code. */
     OrderResponse order(UUID userId, String orderCode);
 
+    /**
+     * The Trader cancelled one of their orders on the gateway's page (DS-04b): failed once the gateway confirms
+     * nothing is payable, as {@link OrderReconciliationService#abandon} decides.
+     *
+     * @return the order afterwards
+     */
+    OrderResponse cancelOrder(UUID userId, String orderCode);
+
     /** The plan the Trader holds now. */
     SubscriptionResponse subscription(UUID userId);
 }

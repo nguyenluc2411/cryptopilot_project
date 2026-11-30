@@ -4,24 +4,32 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.cryptopilot.auth.config.JwtConfig;
 import com.cryptopilot.billing.calculator.MoMoSignature;
 import com.cryptopilot.billing.client.MoMoApi;
+import com.cryptopilot.billing.client.SePayOrderApi;
 import com.cryptopilot.billing.dto.request.CreateOrderRequest;
 import com.cryptopilot.billing.model.enums.GatewayCode;
+import com.cryptopilot.billing.model.enums.OrderStatus;
 import com.cryptopilot.billing.service.BillingService;
+import com.cryptopilot.billing.service.OrderReconciliationService;
 import com.cryptopilot.common.exception.BusinessException;
 import com.cryptopilot.common.exception.ErrorCode;
 import com.cryptopilot.support.TestcontainersConfig;
+import com.cryptopilot.user.model.enums.UserRole;
 import jakarta.persistence.EntityManager;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,6 +38,10 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.RequestBuilder;
@@ -72,8 +84,17 @@ class PaymentCallbackApiTest {
     @Autowired
     private BillingService billing;
 
+    @Autowired
+    private OrderReconciliationService reconciliation;
+
+    @Autowired
+    private JwtEncoder jwtEncoder;
+
     @MockitoBean
     private MoMoApi momoApi;
+
+    @MockitoBean
+    private SePayOrderApi sepayApi;
 
     /** DS-04a: a paid IPN pays the order and opens an ACTIVE subscription of the package's 30 days. */
     @Test
@@ -232,6 +253,129 @@ class PaymentCallbackApiTest {
                         .query(Long.class)
                         .single())
                 .isZero();
+    }
+
+    /**
+     * DS-04b on SePay: "Hủy giao dịch" sends the Trader back with result=cancelled and no IPN, and SePay still shows
+     * the order AUTHENTICATION_NOT_NEEDED (seen on staging 2026-11-30). The result page reports it; the order is
+     * cancelled at SePay and fails at once, the plan unchanged, and the Trader may order again. A payment SePay
+     * reports afterwards is a late payment for an administrator.
+     */
+    @Test
+    void DS04b_aTraderCancellingOnTheSePayPage_failsTheOrderAtOnce_andALatePaymentIsKept() throws Exception {
+        UUID trader = trader();
+        String order = pendingOrder(trader);
+        when(sepayApi.orderDetail(order)).thenReturn(Optional.of(sepayOrder(order, "AUTHENTICATION_NOT_NEEDED")));
+        when(sepayApi.cancel(order)).thenReturn(SePayOrderApi.CancelAnswer.CANCELLED);
+
+        mvc.perform(cancel(trader, order))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderCode").value(order))
+                .andExpect(jsonPath("$.status").value("FAILED"));
+        entityManager.flush();
+
+        verify(sepayApi).cancel(order);
+        assertThat(statusOf(order)).isEqualTo("FAILED");
+        assertThat(sql.sql("select gateway_response_code from subscription_order where order_code = ?")
+                        .param(order)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("CANCELLED");
+        assertThat(subscriptionsOf(trader)).isZero();
+        String next = billing.createOrder(trader, new CreateOrderRequest("PRO_MONTHLY", GatewayCode.SEPAY))
+                .order()
+                .orderCode();
+        assertThat(statusOf(next)).isEqualTo("PENDING");
+
+        mvc.perform(ipn("ipn-test-secret", paid(order, "99000"))).andExpect(status().isOk());
+        entityManager.flush();
+        assertThat(statusOf(order)).isEqualTo("FAILED");
+        assertThat(sql.sql("""
+                        select count(*) from audit_log
+                         where action_code = 'LATE_PAYMENT' and new_value ->> 'orderCode' = ?""").param(order).query(Long.class).single()).isEqualTo(1);
+        assertThat(subscriptionsOf(trader)).isZero();
+    }
+
+    /**
+     * DS-04b: the return address is not proof. An order SePay still takes payment for stays PENDING, one SePay says
+     * is paid is paid, and another Trader's order is not found.
+     */
+    @Test
+    void DS04b_aCancellationSePayDoesNotConfirm_failsNothing() throws Exception {
+        UUID trader = trader();
+        String open = pendingOrder(trader);
+        when(sepayApi.orderDetail(open)).thenReturn(Optional.of(sepayOrder(open, "AUTHENTICATION_NOT_NEEDED")));
+        when(sepayApi.cancel(open)).thenReturn(SePayOrderApi.CancelAnswer.REFUSED);
+
+        mvc.perform(cancel(trader, open))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING"));
+        mvc.perform(cancel(trader(), open)).andExpect(status().isNotFound());
+        entityManager.flush();
+        assertThat(statusOf(open)).isEqualTo("PENDING");
+
+        sql.sql("update subscription_order set order_status = 'EXPIRED' where order_code = ?")
+                .param(open)
+                .update();
+        String paid = pendingOrder(trader);
+        when(sepayApi.orderDetail(paid)).thenReturn(Optional.of(sepayOrder(paid, "CAPTURED")));
+
+        mvc.perform(cancel(trader, paid))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PAID"));
+        verify(sepayApi, never()).cancel(paid);
+    }
+
+    /**
+     * BR-54: an order nobody paid or cancelled stays PENDING while SePay waits and is EXPIRED when its window closes,
+     * though SePay shows it CANCELLED afterwards: that cancellation is the backend's own, not the Trader's.
+     */
+    @Test
+    void BR54_anSePayOrderNobodyPays_staysPendingInItsWindow_andExpiresWhenItCloses() {
+        String order = pendingOrder(trader());
+        when(sepayApi.orderDetail(order)).thenReturn(Optional.of(sepayOrder(order, "AUTHENTICATION_NOT_NEEDED")));
+        when(sepayApi.cancel(order)).thenReturn(SePayOrderApi.CancelAnswer.CANCELLED);
+
+        setAge(order, 6);
+        assertThat(reconciliation.reconcile(order)).isEqualTo(OrderStatus.PENDING);
+        verify(sepayApi, never()).cancel(order);
+
+        setAge(order, 15);
+        assertThat(reconciliation.reconcile(order)).isEqualTo(OrderStatus.EXPIRED);
+        verify(sepayApi).cancel(order);
+    }
+
+    private RequestBuilder cancel(UUID trader, String order) {
+        return post("/api/v1/billing/orders/" + order + "/cancel").header("Authorization", bearer(trader));
+    }
+
+    private static String sepayOrder(String order, String status) {
+        return """
+                {"data": {"order_invoice_number": "%s", "order_status": "%s", "order_amount": "99000.00",
+                          "transactions": []}}""".formatted(order, status);
+    }
+
+    private long subscriptionsOf(UUID trader) {
+        return sql.sql("select count(*) from user_subscription where user_id = ?")
+                .param(trader)
+                .query(Long.class)
+                .single();
+    }
+
+    private String bearer(UUID userId) {
+        Instant now = Instant.now();
+        JwtClaimsSet claims = JwtClaimsSet.builder()
+                .issuer(JwtConfig.ISSUER)
+                .subject(userId.toString())
+                .issuedAt(now)
+                .expiresAt(now.plusSeconds(900))
+                .claim(JwtConfig.ROLE_CLAIM, UserRole.TRADER.name())
+                .build();
+        return "Bearer "
+                + jwtEncoder
+                        .encode(JwtEncoderParameters.from(
+                                JwsHeader.with(JwtConfig.ALGORITHM).build(), claims))
+                        .getTokenValue();
     }
 
     /** Moves the order's creation {@code minutes} into the past, with its 15-minute window. */
