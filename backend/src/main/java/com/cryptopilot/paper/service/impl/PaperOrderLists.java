@@ -12,7 +12,6 @@ import com.cryptopilot.market.PairCoins;
 import com.cryptopilot.market.PairFilters;
 import com.cryptopilot.market.TradablePair;
 import com.cryptopilot.market.model.enums.MarketType;
-import com.cryptopilot.paper.config.PaperOrderProperties;
 import com.cryptopilot.paper.dto.request.PlaceOrderListRequest;
 import com.cryptopilot.paper.dto.request.PlaceOrderListRequest.Leg;
 import com.cryptopilot.paper.dto.request.PlaceOrderListRequest.Oco;
@@ -137,7 +136,7 @@ public class PaperOrderLists {
     private final ApplicationEventPublisher events;
     private final MarketApi market;
     private final QuoteUsdtRate usdtRates;
-    private final PaperOrderProperties fees;
+    private final SpotFeeRates fees;
     private final SpotOrderLimits limits;
     private final Clock clock;
 
@@ -695,7 +694,7 @@ public class PaperOrderLists {
         if (working.getSide() == OrderSide.SELL) {
             return working.getOrigQuantity();
         }
-        BigDecimal fee = fees.spotMakerFeeRate().max(fees.spotTakerFeeRate());
+        BigDecimal fee = fees.highest();
         return filters.floorQuantity(working.getOrigQuantity().multiply(BigDecimal.ONE.subtract(fee)));
     }
 

@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.cryptopilot.admin.service.SystemSettingService;
 import com.cryptopilot.auth.config.JwtConfig;
 import com.cryptopilot.market.BookTop;
 import com.cryptopilot.market.MarketTestData;
@@ -151,6 +152,9 @@ class PaperOrderApiTest {
     @Autowired
     private PaperPairStopSweep sweep;
 
+    @Autowired
+    private SystemSettingService settingService;
+
     private final List<UUID> traders = new ArrayList<>();
     private final List<String> preStoredCoins = new ArrayList<>();
     private UUID pair;
@@ -238,6 +242,42 @@ class PaperOrderApiTest {
                 .andExpect(jsonPath("$.items[0].fee").value(0.002))
                 .andExpect(jsonPath("$.items[0].feeAsset").value(base()));
         assertLedgerAddsUpToTheBalances(trader);
+    }
+
+    /**
+     * R1-12 (TC_SET_003): the Spot fee is the system setting SPOT_TAKER_FEE at the time of the fill, not the
+     * configuration's default; a fill made before a change keeps the fee it paid.
+     */
+    @Test
+    void TR02_theSpotFee_isTheSystemSetting_whenTheOrderFills_andAnEarlierFillKeepsItsFee() throws Exception {
+        UUID trader = trader();
+        UUID admin = traderWithoutAccount();
+        sql.sql("update user_account set role = 'ADMIN' where user_id = ?")
+                .param(admin)
+                .update();
+        String before = settingService.get("SPOT_TAKER_FEE").value();
+        price("100");
+        try {
+            place(trader, market("BUY", "\"quantity\": 2")).andExpect(status().isCreated());
+            assertThat(fees(trader))
+                    .usingElementComparator(BigDecimal::compareTo)
+                    .containsExactly(new BigDecimal("0.002"));
+            settingService.update(admin, "SPOT_TAKER_FEE", "0.002");
+
+            place(trader, market("BUY", "\"quantity\": 2")).andExpect(status().isCreated());
+
+            assertThat(fees(trader))
+                    .as("0.1% of 2 kept by the first fill, 0.2% of 2 for the one after the change")
+                    .usingElementComparator(BigDecimal::compareTo)
+                    .containsExactlyInAnyOrder(new BigDecimal("0.002"), new BigDecimal("0.004"));
+            assertThat(spot(trader, base())).isEqualByComparingTo("3.994");
+        } finally {
+            settingService.update(admin, "SPOT_TAKER_FEE", before);
+            sql.sql("update system_setting set updated_by = null where updated_by = ?")
+                    .param(admin)
+                    .update();
+            sql.sql("delete from audit_log where user_id = ?").param(admin).update();
+        }
     }
 
     @Test
@@ -3845,6 +3885,13 @@ class PaperOrderApiTest {
         UUID id = traderWithoutAccount();
         as(id, post(PAPER + "/account"), null).andExpect(status().isCreated());
         return id;
+    }
+
+    private List<BigDecimal> fees(UUID trader) {
+        return sql.sql("select fee_amount from order_fill where user_id = ?")
+                .param(trader)
+                .query(BigDecimal.class)
+                .list();
     }
 
     private UUID traderWithoutAccount() {
