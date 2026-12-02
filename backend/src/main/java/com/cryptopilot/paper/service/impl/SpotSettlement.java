@@ -3,7 +3,6 @@ package com.cryptopilot.paper.service.impl;
 import com.cryptopilot.common.util.Rounding;
 import com.cryptopilot.market.CoinListing;
 import com.cryptopilot.market.PairCoins;
-import com.cryptopilot.paper.config.PaperOrderProperties;
 import com.cryptopilot.paper.entity.PaperBalance;
 import com.cryptopilot.paper.entity.PaperFill;
 import com.cryptopilot.paper.entity.PaperFill.Execution;
@@ -60,7 +59,7 @@ public class SpotSettlement {
 
     private final PaperWallets wallets;
     private final PaperFillRepository fills;
-    private final PaperOrderProperties fees;
+    private final SpotFeeRates fees;
     private final PaperUserFeed feed;
     private final QuoteUsdtRate usdtRates;
     private final TradingPlanApi plans;
@@ -100,9 +99,7 @@ public class SpotSettlement {
         CoinListing received = buy ? coins.base() : coins.quote();
         BigDecimal paidAmount = buy ? quoteAmount : quantity;
         BigDecimal receivedAmount = buy ? quantity : quoteAmount;
-        BigDecimal fee = receivedAmount
-                .multiply(liquidity == Liquidity.MAKER ? fees.spotMakerFeeRate() : fees.spotTakerFeeRate())
-                .setScale(Rounding.AMOUNT_SCALE, RoundingMode.UP);
+        BigDecimal fee = receivedAmount.multiply(fees.rate(liquidity)).setScale(Rounding.AMOUNT_SCALE, RoundingMode.UP);
 
         UsdtRate quoteUsdt = usdtRates.of(coins.quote(), source, tradedAt);
         PaperFill fill = PaperFill.of(

@@ -124,6 +124,10 @@ class PairAdminApiTest {
     void removeRows() {
         for (UUID pair : pairs) {
             sql.sql("delete from trading_journal where pair_id = ?").param(pair).update();
+            sql.sql("delete from trade_order where pair_id = ?").param(pair).update();
+            sql.sql("delete from futures_position where pair_id = ?")
+                    .param(pair)
+                    .update();
             sql.sql("delete from trading_plan where pair_id = ?").param(pair).update();
             sql.sql("delete from leverage_bracket where pair_id = ?")
                     .param(pair)
@@ -312,6 +316,70 @@ class PairAdminApiTest {
         as(admin, get(PAIRS + "/" + pair))
                 .andExpect(jsonPath("$.status").value("ACTIVE"))
                 .andExpect(jsonPath("$.spotEnabled").value(true));
+    }
+
+    /**
+     * R1-10 (TC_PAR_010), invariant: disable(pair, m) is refused ⇔ a journal OPEN SIMULATED record on (pair, m) ∨ (m
+     * = FUTURES ∧ an OPEN paper Futures position of the pair) ∨ a working demo order on (pair, m) without a plan.
+     * Matrix: {Futures position OPEN, CLOSED} × {disable Futures, disable Spot}.
+     */
+    @Test
+    void BR59_anOpenDemoFuturesPosition_blocksTheFuturesMarket_only() throws Exception {
+        UUID pair = pair(true, true, "TRADING", "TRADING");
+        filters(pair);
+        futuresPosition(pair, true);
+
+        update(pair, "ACTIVE", true, false, null, 1)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PAIR_HAS_OPEN_POSITIONS"))
+                .andExpect(jsonPath("$.messageCode").value("MSG40"));
+        update(pair, "INACTIVE", false, false, null, 1).andExpect(status().isConflict());
+        as(admin, get(PAIRS + "/" + pair))
+                .andExpect(jsonPath("$.futuresEnabled").value(true));
+        assertThat(openFuturesPositions(pair)).isEqualTo(1);
+        // The Spot market of the pair holds nothing, so it may go.
+        update(pair, "ACTIVE", false, true, 20, 1).andExpect(status().isOk());
+    }
+
+    @Test
+    void BR59_aClosedDemoFuturesPosition_blocksNothing() throws Exception {
+        UUID pair = pair(true, true, "TRADING", "TRADING");
+        filters(pair);
+        futuresPosition(pair, false);
+
+        update(pair, "ACTIVE", true, false, null, 1).andExpect(status().isOk());
+    }
+
+    /** Matrix: {working, closed, plan's} demo order × {its own market, the other market}. */
+    @Test
+    void BR59_aWorkingDemoOrder_blocksItsOwnMarket_only() throws Exception {
+        UUID pair = pair(true, true, "TRADING", "TRADING");
+        filters(pair);
+        demoOrder(pair, "SPOT", "NEW", null);
+
+        update(pair, "ACTIVE", false, true, 20, 1)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PAIR_HAS_OPEN_POSITIONS"));
+        update(pair, "ACTIVE", true, false, null, 1).andExpect(status().isOk());
+
+        UUID futuresPair = pairWithSuffix("F", true, true);
+        filters(futuresPair);
+        demoOrder(futuresPair, "FUTURES", "NEW", null);
+        update(futuresPair, "ACTIVE", true, false, null, 1)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PAIR_HAS_OPEN_POSITIONS"));
+        update(futuresPair, "ACTIVE", false, true, 20, 1).andExpect(status().isOk());
+    }
+
+    @Test
+    void BR59_aClosedOrAPlansOrder_blocksNothing() throws Exception {
+        UUID pair = pair(true, false, "TRADING", null);
+        filters(pair);
+        demoOrder(pair, "SPOT", "FILLED", null);
+        demoOrder(pair, "SPOT", "CANCELED", null);
+        demoOrder(pair, "SPOT", "NEW", plan(pair, "ACTIVE"));
+
+        update(pair, "ACTIVE", false, false, null, 1).andExpect(status().isOk());
     }
 
     @Test
@@ -668,6 +736,68 @@ class PairAdminApiTest {
                         now)
                 .update();
         return id;
+    }
+
+    private UUID pairWithSuffix(String suffix, boolean spot, boolean futures) {
+        UUID id = market.pair(base + suffix + "USDT", spot, futures, "TRADING", "TRADING", 0);
+        pairs.add(id);
+        return id;
+    }
+
+    private void futuresPosition(UUID pair, boolean open) {
+        Timestamp now = Timestamp.from(Instant.now());
+        sql.sql("""
+                        insert into futures_position (position_id, user_id, pair_id, position_side, direction,
+                                                      margin_type, leverage, quantity, max_quantity, entry_price,
+                                                      position_status, close_reason, opened_at, closed_at, created_at,
+                                                      updated_at)
+                        values (?, ?, ?, 'BOTH', 'LONG', 'CROSSED', 10, ?, 1, 100, ?, ?, ?, ?, ?, ?)""")
+                .params(
+                        UUID.randomUUID(),
+                        trader,
+                        pair,
+                        open ? BigDecimal.ONE : BigDecimal.ZERO,
+                        open ? "OPEN" : "CLOSED",
+                        open ? null : "MANUAL",
+                        now,
+                        open ? null : now,
+                        now,
+                        now)
+                .update();
+    }
+
+    private void demoOrder(UUID pair, String market, String orderStatus, UUID plan) {
+        Timestamp now = Timestamp.from(Instant.now());
+        boolean closed = !orderStatus.equals("NEW");
+        boolean filled = orderStatus.equals("FILLED");
+        sql.sql("""
+                        insert into trade_order (order_id, user_id, pair_id, market_type, client_order_id, plan_id, side,
+                                                 position_side, order_type, time_in_force, limit_price, orig_quantity,
+                                                 executed_quantity, cum_quote_amount, reduce_only, close_position,
+                                                 order_status, closed_at, created_at, updated_at)
+                        values (?, ?, ?, ?, ?, ?, 'BUY', ?, 'LIMIT', 'GTC', 100, 1, ?, ?, false, false, ?, ?, ?, ?)""")
+                .params(
+                        UUID.randomUUID(),
+                        trader,
+                        pair,
+                        market,
+                        "r110-" + UUID.randomUUID().toString().substring(0, 18),
+                        plan,
+                        market.equals("FUTURES") ? "BOTH" : null,
+                        filled ? BigDecimal.ONE : BigDecimal.ZERO,
+                        filled ? new BigDecimal("100") : BigDecimal.ZERO,
+                        orderStatus,
+                        closed ? now : null,
+                        now,
+                        now)
+                .update();
+    }
+
+    private long openFuturesPositions(UUID pair) {
+        return sql.sql("select count(*) from futures_position where pair_id = ? and position_status = 'OPEN'")
+                .param(pair)
+                .query(Long.class)
+                .single();
     }
 
     private void openPosition(UUID pair) {

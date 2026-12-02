@@ -562,7 +562,8 @@ cryptopilot:
         pro: 5
         premium: 10
     order:
-      # TR-02: the commission of a Spot fill, taken in the coin it brings in; Binance's standard 0.1% maker and taker.
+      # TR-02: the default commission of a Spot fill, used only while the system settings SPOT_MAKER_FEE and
+      # SPOT_TAKER_FEE are not stored (R1-12: the engine reads those); Binance's standard 0.1% maker and taker.
       spot-maker-fee-rate: 0.001
       spot-taker-fee-rate: 0.001
     equity-snapshot:
