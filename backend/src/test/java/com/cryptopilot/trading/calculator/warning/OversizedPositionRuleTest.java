@@ -2,6 +2,8 @@ package com.cryptopilot.trading.calculator.warning;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.cryptopilot.trading.calculator.PositionSizeCalculator;
+import com.cryptopilot.trading.model.RiskInputRejected;
 import com.cryptopilot.trading.model.enums.WarningSeverity;
 import com.cryptopilot.trading.model.enums.WarningType;
 import org.junit.jupiter.api.Test;
@@ -51,5 +53,14 @@ class OversizedPositionRuleTest {
                         .leverage(3)
                         .build()))
                 .isPresent();
+    }
+
+    /** A risk above 10 % of capital is refused by the sizing (MSG15), so it never becomes an oversized warning. */
+    @Test
+    void BR24_aRiskAboveTenPercent_isRefusedBeforeAnyWarning() {
+        assertThat(PositionSizeCalculator.calculate(
+                        PlanFixture.futuresLong().riskPercent("10.01").riskInput()))
+                .isInstanceOfSatisfying(RiskInputRejected.class, refused -> assertThat(refused.fieldErrors())
+                        .containsEntry("riskPercent", "MSG15"));
     }
 }

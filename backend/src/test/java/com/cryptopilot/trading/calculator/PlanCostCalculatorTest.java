@@ -1,16 +1,19 @@
 package com.cryptopilot.trading.calculator;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.cryptopilot.common.util.Rounding;
 import com.cryptopilot.trading.calculator.warning.PlanFixture;
 import com.cryptopilot.trading.calculator.warning.WarningEvaluator;
+import com.cryptopilot.trading.model.EntryExpectation;
 import com.cryptopilot.trading.model.PlanCalculation;
 import com.cryptopilot.trading.model.PlanCosts;
 import com.cryptopilot.trading.model.PlanSnapshot;
 import com.cryptopilot.trading.model.PlanWarning;
 import com.cryptopilot.trading.model.enums.Direction;
 import com.cryptopilot.trading.model.enums.EntryType;
+import com.cryptopilot.trading.model.enums.LiquidityRole;
 import com.cryptopilot.trading.model.enums.WarningSeverity;
 import com.cryptopilot.trading.model.enums.WarningType;
 import java.math.BigDecimal;
@@ -228,5 +231,18 @@ class PlanCostCalculatorTest {
 
     private static org.assertj.core.data.Offset<BigDecimal> within(String offset) {
         return org.assertj.core.data.Offset.offset(new BigDecimal(offset));
+    }
+
+    /** The cost estimate refuses an entry it cannot price: a negative slippage, or a role that does not match its price. */
+    @Test
+    void D116_anEntryWithNegativeSlippageOrAMismatchedReference_isRefused() {
+        assertThatThrownBy(() -> new EntryExpectation(EntryType.MARKET, LiquidityRole.TAKER, new BigDecimal("100"), -1))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("slippage must not be negative");
+        assertThatThrownBy(() -> new EntryExpectation(EntryType.LIMIT, LiquidityRole.MAKER, new BigDecimal("100"), 0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("a taker entry has a reference price and a maker entry has none");
+        assertThatThrownBy(() -> new EntryExpectation(EntryType.MARKET, LiquidityRole.TAKER, null, 0))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

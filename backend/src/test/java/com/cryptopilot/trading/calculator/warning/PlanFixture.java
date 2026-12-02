@@ -177,8 +177,9 @@ public final class PlanFixture {
                 : new FeeSchedule(new BigDecimal("0.0002"), new BigDecimal("0.0005"), new BigDecimal("0.0125"));
     }
 
-    public PlanCalculation build() {
-        RiskInput plan = new RiskInput(
+    /** The plan as the sizing receives it, before it is sized: for the inputs the sizing refuses. */
+    public RiskInput riskInput() {
+        return new RiskInput(
                 market,
                 direction,
                 new BigDecimal(entry),
@@ -190,6 +191,10 @@ public final class PlanFixture {
                 new PairFilters(new BigDecimal("0.01"), new BigDecimal("0.001"), new BigDecimal("5")),
                 profile,
                 new BigDecimal(otherOpenRisk));
+    }
+
+    public PlanCalculation build() {
+        RiskInput plan = riskInput();
         RiskOutcome sizing = PositionSizeCalculator.calculate(plan);
         assertThat(sizing).as("the fixture's plan is sized").isInstanceOf(RiskCalculation.class);
         RiskCalculation sized = (RiskCalculation) sizing;
