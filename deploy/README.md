@@ -52,11 +52,11 @@ HTTPS certificate by itself, and the web app's production build accepts only `ht
 
 ### Continuous deployment (T-096)
 
-The staging host deploys itself: a systemd timer runs `deploy/cd/cd.sh` every 3 minutes. When the tip of `develop`
-in this repository or in the web repository has moved and GitHub reports that commit's checks as finished and green,
-it dumps the database to `~/cryptopilot/backups` (the last five are kept), checks the new commits out, runs
+The host deploys itself from `main`: a systemd timer runs `deploy/cd/cd.sh` every 3 minutes. When the tip of `main`
+in this repository or in the web repository has moved (a pull request merged into `main` runs CI on the push) and
+GitHub reports that commit's checks as finished and green, it dumps the database to `~/cryptopilot/backups` (the last five are kept), checks the new commits out, runs
 `docker compose ... up -d --build` and waits until every service is healthy. If that fails it goes back to the
-previous commits and does not try the failed one again; the next commit on `develop` is tried as usual. A commit
+previous commits and does not try the failed one again; the next commit on `main` is tried as usual. A commit
 whose CI is red is not deployed but asked about again on every pass, so re-running a flaky job is enough. A rollback
 does not undo Flyway migrations: restore the dump taken just before when a migration has to go.
 
@@ -70,7 +70,12 @@ journalctl -u cryptopilot-cd -f                       # what each pass did; also
 deploy/cd/cd.sh --force                               # deploy the current tips now, without waiting for CI
 ```
 
-`CD_BE_FALLBACK` names a branch to follow while `develop` has no `deploy/docker-compose.yml` yet; leave it empty.
+The followed branches are `CD_BE_BRANCH` and `CD_FE_BRANCH` in `/etc/cryptopilot-cd.env` (default `main`); a merge into
+`develop` only runs CI. `install.sh` keeps an existing settings file, so a host installed while it followed `develop`
+is switched by editing those two lines (the timer reads the file on its next pass). `main` has to be at least as new
+as the commit running on the host: Flyway refuses to start a backend that lacks a migration the database already has,
+and the host then rolls back. `CD_BE_FALLBACK` names a branch to follow while `CD_BE_BRANCH` has no
+`deploy/docker-compose.yml` yet; leave it empty.
 
 ### Backup and restore (T-096, SRS 4.2.2)
 

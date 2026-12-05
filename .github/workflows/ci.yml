@@ -1,5 +1,5 @@
 # Continuous integration of the backend and the AI Service: every pull request into develop or main, and every push to
-# develop, builds the backend and runs the whole suite exactly as the team does locally —
+# develop or main, builds the backend and runs the whole suite exactly as the team does locally —
 #
 #     ./mvnw -B verify
 #
@@ -11,9 +11,10 @@
 # T-009 adds two things. A pull request is also held to the coverage of develop: its line and branch
 # coverage may not fall more than 0.1 points below those of the latest green develop build
 # (tools/ci/coverage_gate.py; the fixed minimum of pom.xml still applies). And the container images of the
-# backend and the AI Service are built on every run; on a push to develop they are pushed to the GitHub
-# Container Registry with the run's own token (no stored secret), tagged with the commit and "develop".
-# The staging host deploys a green develop by itself (T-096, deploy/README.md "Continuous deployment").
+# backend and the AI Service are built on every run; on a push to develop or main they are pushed to the GitHub
+# Container Registry with the run's own token (no stored secret), tagged with the commit and the branch name.
+# The host deploys a green main by itself (T-096, deploy/README.md "Continuous deployment"): a merge into main
+# runs this workflow on the push, and the host waits for it to be green before it deploys that commit.
 #
 # Tests tagged "live" call the real exchange and stay excluded, as in every local build: the Surefire
 # configuration excludes them, and a CI runner may be geo-blocked (HTTP 451) anyway.
@@ -28,7 +29,7 @@ on:
   pull_request:
     branches: [develop, main]
   push:
-    branches: [develop]
+    branches: [develop, main]
 
 # No permission at workflow level; each job asks for exactly what it uses. The build only reads the
 # repository: artifacts are uploaded with the runner's own token, not GITHUB_TOKEN, and no secret is used,
@@ -37,8 +38,8 @@ permissions: {}
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  # A newer push to the same pull request makes the older run pointless; a run on develop is kept,
-  # because it records whether develop itself is green.
+  # A newer push to the same pull request makes the older run pointless; a run on develop or main is kept,
+  # because it records whether the branch itself is green (the host deploys main only when it is).
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -141,9 +142,9 @@ jobs:
         run: npm test
 
   # The container images (T-004, T-009). Built on every run, once the tests are green, so a broken Dockerfile shows in
-  # the pull request; pushed only on a push to develop, to ghcr.io/<owner>/cryptopilot-backend and -ai-service, with the
-  # run's own token. The web image is built by the web repository: its backend address is compiled in, so the staging
-  # host builds it (deploy/docker-compose.yml).
+  # the pull request; pushed only on a push to develop or main, to ghcr.io/<owner>/cryptopilot-backend and -ai-service,
+  # with the run's own token. The web image is built by the web repository: its backend address is compiled in, so
+  # the host builds it (deploy/docker-compose.yml).
   images:
     name: images
     runs-on: ubuntu-latest
@@ -153,7 +154,7 @@ jobs:
       contents: read
       packages: write
     env:
-      PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+      PUSH: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -166,16 +167,18 @@ jobs:
           TOKEN: ${{ github.token }}
         run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
-      - name: Build, and on develop push, the backend and AI Service images
+      - name: Build, and on a develop or main push, the backend and AI Service images
         run: |
           owner=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
           for component in backend ai-service; do
             image="ghcr.io/$owner/cryptopilot-$component"
             docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
               --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-              -t "$image:$GITHUB_SHA" -t "$image:develop" "$component"
+              -t "$image:$GITHUB_SHA" "$component"
             if [ "$PUSH" = "true" ]; then
+              # The branch tag only on a push: on a pull request the ref name ("123/merge") is not a valid tag.
+              docker tag "$image:$GITHUB_SHA" "$image:$GITHUB_REF_NAME"
               docker push "$image:$GITHUB_SHA"
-              docker push "$image:develop"
+              docker push "$image:$GITHUB_REF_NAME"
             fi
           done

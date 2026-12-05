@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Continuous deployment of staging (T-096), pulled by the staging host itself.
+# Continuous deployment (T-096), pulled by the host itself. It follows main: a merge into main is deployed.
 #
-# A systemd timer runs this every few minutes on the EC2 host. It looks at the tip of develop in the backend and the
-# web repositories; when one has moved and GitHub reports that commit's checks as finished and green, it backs up the
-# database, checks the new commits out, rebuilds with deploy/docker-compose.yml and waits until every service is
-# healthy. When that fails it checks the previous commits out again, rebuilds them and never retries the failed
-# commit; the next commit on develop is tried as usual. A commit whose CI is red is asked about again on every pass,
-# so re-running a flaky job on GitHub is enough. Flyway migrations are not undone by a rollback: the dump taken
+# A systemd timer runs this every few minutes on the EC2 host. It looks at the tip of the followed branch (main unless
+# CD_BE_BRANCH / CD_FE_BRANCH say otherwise) in the backend and the web repositories; when one has moved and GitHub
+# reports that commit's checks as finished and green, it backs up the database, checks the new commits out, rebuilds
+# with deploy/docker-compose.yml and waits until every service is healthy. When that fails it checks the previous
+# commits out again, rebuilds them and never retries the failed commit; the next commit on the branch is tried as
+# usual. A commit whose CI is red is asked about again on every pass, so re-running a flaky job on GitHub is enough. Flyway migrations are not undone by a rollback: the dump taken
 # just before is in $CD_ROOT/backups.
 #
 # Nothing is stored on GitHub and no port is opened for it: both repositories are public, git ls-remote has no rate
@@ -14,9 +14,9 @@
 #
 # Settings (environment, /etc/cryptopilot-cd.env under systemd):
 #   CD_ROOT            folder holding both clones (default $HOME/cryptopilot)
-#   CD_BE_BRANCH       backend branch to follow (default develop)
+#   CD_BE_BRANCH       backend branch to follow (default main)
 #   CD_BE_FALLBACK     followed instead while CD_BE_BRANCH has no deploy/docker-compose.yml (default empty)
-#   CD_FE_BRANCH       web branch to follow (default develop)
+#   CD_FE_BRANCH       web branch to follow (default main)
 #   CD_HEALTH_TIMEOUT  seconds to wait for healthy services (default 420)
 #   GITHUB_TOKEN       optional, read-only token for the check-run API
 #
@@ -26,9 +26,9 @@ set -euo pipefail
 CD_ROOT=${CD_ROOT:-$HOME/cryptopilot}
 BE_DIR=$CD_ROOT/cryptopilot_project
 FE_DIR=$CD_ROOT/cryptopilot-frontend
-BE_BRANCH=${CD_BE_BRANCH:-develop}
+BE_BRANCH=${CD_BE_BRANCH:-main}
 BE_FALLBACK=${CD_BE_FALLBACK:-}
-FE_BRANCH=${CD_FE_BRANCH:-develop}
+FE_BRANCH=${CD_FE_BRANCH:-main}
 HEALTH_TIMEOUT=${CD_HEALTH_TIMEOUT:-420}
 STATE=$CD_ROOT/.cd
 BACKUPS=$CD_ROOT/backups
@@ -118,7 +118,7 @@ healthy() {
 branch=$(be_branch)
 be_target=$(candidate backend "$BE_DIR" "$(tip "$BE_DIR" "$branch")")
 fe_target=$(candidate web "$FE_DIR" "$(tip "$FE_DIR" "$FE_BRANCH")")
-# A backend commit without the staging compose cannot run here (develop before T-004): never deploy one.
+# A backend commit without the staging compose cannot run here (main before T-004): never deploy one.
 if [ -n "$be_target" ]; then
   git -C "$BE_DIR" fetch -q origin "$be_target"
   if ! git -C "$BE_DIR" cat-file -e "$be_target:deploy/docker-compose.yml" 2>/dev/null; then
