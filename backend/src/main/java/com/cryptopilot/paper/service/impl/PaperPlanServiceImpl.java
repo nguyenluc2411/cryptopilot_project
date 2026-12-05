@@ -8,7 +8,6 @@ import com.cryptopilot.common.util.Rounding;
 import com.cryptopilot.market.MarketApi;
 import com.cryptopilot.market.TradablePair;
 import com.cryptopilot.market.model.enums.MarketType;
-import com.cryptopilot.paper.config.PaperOrderProperties;
 import com.cryptopilot.paper.dto.request.FuturesAlgoOrderRequest;
 import com.cryptopilot.paper.dto.request.FuturesLeverageRequest;
 import com.cryptopilot.paper.dto.request.FuturesMarginTypeRequest;
@@ -95,7 +94,7 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
     private final FuturesAlgoService algos;
     private final FuturesConfigService configs;
     private final PaperOrderRepository orders;
-    private final PaperOrderProperties fees;
+    private final SpotFeeRates fees;
     private final MarketApi market;
     private final QuoteUsdtRate usdtRates;
     private final TradingPlanApi plans;
@@ -164,7 +163,7 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
         BigDecimal last = lastPrice(pair);
         if (trade.market() == MarketType.SPOT) {
             BigDecimal quantity = sellable(userId, trade, pair, true);
-            BigDecimal fee = Rounding.toAmount(last.multiply(quantity).multiply(fees.spotTakerFeeRate()));
+            BigDecimal fee = Rounding.toAmount(last.multiply(quantity).multiply(fees.taker()));
             BigDecimal rate = market.pairCoins(pair.pairId())
                     .map(coins -> usdtRates.current(coins.quote()).rate())
                     .orElse(null);
@@ -610,7 +609,7 @@ public class PaperPlanServiceImpl implements PlanOrderPlacer {
      * coin it brings (TR-13), floored to the pair's step.
      */
     private BigDecimal sellable(BigDecimal quantity, TradablePair pair) {
-        BigDecimal rate = fees.spotMakerFeeRate().max(fees.spotTakerFeeRate());
+        BigDecimal rate = fees.highest();
         BigDecimal left = quantity.multiply(BigDecimal.ONE.subtract(rate));
         BigDecimal step = pair.filters().stepSize();
         return left.divide(step, 0, RoundingMode.DOWN).multiply(step).stripTrailingZeros();

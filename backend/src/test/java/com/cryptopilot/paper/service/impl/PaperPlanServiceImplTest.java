@@ -17,7 +17,6 @@ import com.cryptopilot.market.PairCoins;
 import com.cryptopilot.market.PairFilters;
 import com.cryptopilot.market.TradablePair;
 import com.cryptopilot.market.model.enums.MarketType;
-import com.cryptopilot.paper.config.PaperOrderProperties;
 import com.cryptopilot.paper.entity.PaperBalance;
 import com.cryptopilot.paper.entity.PaperOrder;
 import com.cryptopilot.paper.event.PlanEntryUnprotected;
@@ -88,7 +87,7 @@ class PaperPlanServiceImplTest {
             algos,
             mock(FuturesConfigService.class),
             orders,
-            mock(PaperOrderProperties.class),
+            mock(SpotFeeRates.class),
             market,
             mock(QuoteUsdtRate.class),
             plans,

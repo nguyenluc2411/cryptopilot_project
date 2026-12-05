@@ -2,6 +2,8 @@ package com.cryptopilot.trading.calculator.warning;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.cryptopilot.trading.calculator.PositionSizeCalculator;
+import com.cryptopilot.trading.model.RiskInputRejected;
 import com.cryptopilot.trading.model.enums.WarningSeverity;
 import com.cryptopilot.trading.model.enums.WarningType;
 import org.junit.jupiter.api.Test;
@@ -48,5 +50,23 @@ class HighLeverageRuleTest {
     @Test
     void BR29_aSpotPlan_raisesNothing() {
         assertThat(rule.evaluate(PlanFixture.spot().build())).isEmpty();
+    }
+
+    /** A leverage below 1 is refused by the sizing (MSG15), so no plan with it ever reaches the warning. */
+    @Test
+    void BR21_aLeverageBelowOne_isRefusedBeforeAnyWarning() {
+        assertThat(PositionSizeCalculator.calculate(
+                        PlanFixture.futuresLong().leverage(0).riskInput()))
+                .isInstanceOfSatisfying(RiskInputRejected.class, refused -> assertThat(refused.fieldErrors())
+                        .containsEntry("leverage", "MSG15"));
+    }
+
+    /** A Spot plan with leverage is refused by the sizing (MSG01): HIGH_LEVERAGE is never its warning. */
+    @Test
+    void BR21_aSpotPlanWithLeverage_isRefusedBeforeAnyWarning() {
+        assertThat(PositionSizeCalculator.calculate(
+                        PlanFixture.spot().leverage(6).riskInput()))
+                .isInstanceOfSatisfying(RiskInputRejected.class, refused -> assertThat(refused.fieldErrors())
+                        .containsEntry("leverage", "MSG01"));
     }
 }

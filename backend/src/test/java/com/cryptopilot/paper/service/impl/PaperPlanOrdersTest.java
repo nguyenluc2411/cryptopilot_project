@@ -22,7 +22,6 @@ import com.cryptopilot.market.PairCoins;
 import com.cryptopilot.market.PairFilters;
 import com.cryptopilot.market.TradablePair;
 import com.cryptopilot.market.model.enums.MarketType;
-import com.cryptopilot.paper.config.PaperOrderProperties;
 import com.cryptopilot.paper.dto.response.FuturesCommissionRateResponse;
 import com.cryptopilot.paper.dto.response.FuturesPositionRiskResponse;
 import com.cryptopilot.paper.dto.response.FuturesSymbolConfigResponse;
@@ -79,7 +78,7 @@ class PaperPlanOrdersTest {
     private final FuturesAlgoService algos = mock(FuturesAlgoService.class, RETURNS_DEEP_STUBS);
     private final FuturesConfigService configs = mock(FuturesConfigService.class);
     private final PaperOrderRepository orders = mock(PaperOrderRepository.class);
-    private final PaperOrderProperties fees = mock(PaperOrderProperties.class);
+    private final SpotFeeRates fees = mock(SpotFeeRates.class);
     private final MarketApi market = mock(MarketApi.class);
     private final QuoteUsdtRate usdtRates = mock(QuoteUsdtRate.class);
     private final TradingPlanApi plans = mock(TradingPlanApi.class);
@@ -117,8 +116,9 @@ class PaperPlanOrdersTest {
                         new CoinListing(UUID.randomUUID(), "USDT", "Tether"))));
         when(market.currentLastPrice(any(), eq("ETHUSDT"))).thenReturn(Optional.of(new BigDecimal("100")));
         when(orders.findByPlanIdOrderByCreatedAtAsc(PLAN)).thenReturn(List.of());
-        when(fees.spotMakerFeeRate()).thenReturn(new BigDecimal("0.001"));
-        when(fees.spotTakerFeeRate()).thenReturn(new BigDecimal("0.001"));
+        when(fees.maker()).thenReturn(new BigDecimal("0.001"));
+        when(fees.taker()).thenReturn(new BigDecimal("0.001"));
+        when(fees.highest()).thenReturn(new BigDecimal("0.001"));
         when(spot.place(any(), any()).order().status()).thenReturn(OrderStatus.NEW);
         when(futures.place(any(), any()).status()).thenReturn(OrderStatus.NEW);
         OrderResponse listed = mock(OrderResponse.class);

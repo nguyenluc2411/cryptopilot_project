@@ -2681,6 +2681,38 @@ class FuturesOrderApiTest {
     }
 
     /**
+     * R1-04 (TC_FPS_015), invariant: with no book and no last price, a MARKET order that only reduces closes at the
+     * mark while it is current; one that opens risk is refused; with the mark stale too everything is MSG43 (TR17
+     * above). Matrix: {close, reduce-only order, opening order} × fresh mark, no book, no last.
+     */
+    @Test
+    void R104_withoutABookOrALastPrice_aCloseFillsAtTheCurrentMark_andAnOpeningIsRefused() throws Exception {
+        UUID trader = trader(true);
+        depth(List.of(level("100", "5")), List.of(level("99.9", "5")));
+        place(trader, market("BUY", "2")).andExpect(status().isOk());
+        depth(List.of(), List.of());
+        redis.delete("px:FUTURES:" + symbol);
+        mark("98");
+
+        place(trader, market("BUY", "1"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("MARKET_PRICE_UNAVAILABLE"));
+        place(trader, """
+                        {"symbol": "%s", "side": "SELL", "type": "MARKET", "quantity": "0.5",
+                         "reduceOnly": true}""".formatted(symbol))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("FILLED"))
+                .andExpect(jsonPath("$.avgPrice").value(numeric("98")));
+        close(trader, """
+                        {"symbol": "%s", "type": "MARKET"}""".formatted(symbol))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("FILLED"))
+                .andExpect(jsonPath("$[0].avgPrice").value(numeric("98")));
+        assertThat(openPositions(trader)).isZero();
+        assertThat(ledgerSum(trader)).isEqualByComparingTo(wallet(trader));
+    }
+
+    /**
      * 4.3 rule 5: a funding fee paid from the cross wallet, late, after the cross position closed, leaves it below zero
      * with no cross position to recover it; an insurance cover named after the funding makes it whole.
      */

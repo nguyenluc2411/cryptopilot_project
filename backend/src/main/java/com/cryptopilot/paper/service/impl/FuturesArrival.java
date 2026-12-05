@@ -90,6 +90,16 @@ class FuturesArrival {
     }
 
     /**
+     * The book a MARKET order that only reduces meets when the streams show no book and no last price: the current
+     * mark, of unknown depth, so the whole size closes there (R1-04). Never for an order that opens risk.
+     *
+     * @param mark the pair's mark within {@code mark-max-age}
+     */
+    static SpotArrival.Book atMark(BigDecimal mark) {
+        return new SpotArrival.Book(List.of(new PriceLevel(mark, BigDecimal.ZERO)), false);
+    }
+
+    /**
      * Whether an order of {@code side} at {@code price} would take on arrival on a pair whose mark is stale, where 8.2.1
      * rule 1 refuses what opens risk and takes (TR-22a): it would when any price the stream still shows reaches it, the
      * depth, the best bid and ask or the last trade, however old within the market data's own limit, or the book the

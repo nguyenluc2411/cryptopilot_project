@@ -185,9 +185,15 @@ public class FuturesOrderServiceImpl implements FuturesOrderService {
         BigDecimal last =
                 market.currentLastPrice(MarketType.FUTURES, pair.symbol()).orElse(mark);
         // Read once: whether the mark is current decides the book, the stale-mark rules and PERCENT_PRICE alike.
-        boolean markFresh = margins.freshMark(pair.symbol()).isPresent();
-        Optional<SpotArrival.Book> book =
+        Optional<BigDecimal> freshMark = margins.freshMark(pair.symbol());
+        boolean markFresh = freshMark.isPresent();
+        Optional<SpotArrival.Book> shown =
                 futuresArrival.bookFor(pair.pairId(), pair.symbol(), request.side(), markFresh);
+        // R1-04 (TC_FPS_015): a MARKET order that only reduces closes at the current mark when the trading streams
+        // show no book and no last price; with the mark stale too it is refused (MSG43), and while the market is
+        // paused the gate above refuses it first (D-158).
+        Optional<SpotArrival.Book> book =
+                marketOrder && reducing && shown.isEmpty() ? freshMark.map(FuturesArrival::atMark) : shown;
         if (!reducing) {
             BigDecimal valuedAt = marketOrder ? (mark != null ? mark : last) : request.price();
             if (valuedAt == null) {
