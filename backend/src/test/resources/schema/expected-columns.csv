@@ -1,0 +1,901 @@
+table,column,data_type,numeric_precision,numeric_scale,is_nullable
+academy_article,app_link,character varying,,,YES
+academy_article,article_id,uuid,,,NO
+academy_article,article_level,character varying,,,NO
+academy_article,article_status,character varying,,,NO
+academy_article,body,text,,,NO
+academy_article,cover_credit,character varying,,,YES
+academy_article,cover_image_url,character varying,,,YES
+academy_article,created_at,timestamp with time zone,,,NO
+academy_article,created_by,uuid,,,YES
+academy_article,path_order,integer,32,0,YES
+academy_article,published_at,timestamp with time zone,,,YES
+academy_article,reading_minutes,integer,32,0,NO
+academy_article,slug,character varying,,,NO
+academy_article,sort_order,integer,32,0,NO
+academy_article,summary,character varying,,,NO
+academy_article,title,character varying,,,NO
+academy_article,topic_id,uuid,,,NO
+academy_article,updated_at,timestamp with time zone,,,NO
+academy_article,updated_by,uuid,,,YES
+academy_article,version,bigint,64,0,NO
+academy_progress,article_id,uuid,,,NO
+academy_progress,created_at,timestamp with time zone,,,NO
+academy_progress,progress_id,uuid,,,NO
+academy_progress,updated_at,timestamp with time zone,,,NO
+academy_progress,user_id,uuid,,,NO
+academy_progress,version,bigint,64,0,NO
+academy_term,article_id,uuid,,,YES
+academy_term,created_at,timestamp with time zone,,,NO
+academy_term,definition,character varying,,,NO
+academy_term,slug,character varying,,,NO
+academy_term,term,character varying,,,NO
+academy_term,term_id,uuid,,,NO
+academy_term,updated_at,timestamp with time zone,,,NO
+academy_term,version,bigint,64,0,NO
+academy_topic,created_at,timestamp with time zone,,,NO
+academy_topic,description,character varying,,,NO
+academy_topic,name,character varying,,,NO
+academy_topic,slug,character varying,,,NO
+academy_topic,sort_order,integer,32,0,NO
+academy_topic,topic_id,uuid,,,NO
+academy_topic,updated_at,timestamp with time zone,,,NO
+academy_topic,version,bigint,64,0,NO
+ai_configuration,config_id,uuid,,,NO
+ai_configuration,created_at,timestamp with time zone,,,NO
+ai_configuration,disclaimer,text,,,NO
+ai_configuration,is_active,boolean,,,NO
+ai_configuration,max_output_tokens,integer,32,0,NO
+ai_configuration,model_name,character varying,,,NO
+ai_configuration,system_prompt,text,,,NO
+ai_configuration,temperature,numeric,3,2,NO
+ai_configuration,updated_at,timestamp with time zone,,,NO
+ai_configuration,updated_by,uuid,,,YES
+ai_configuration,version,bigint,64,0,NO
+ai_conversation,conversation_id,uuid,,,NO
+ai_conversation,conversation_title,character varying,,,YES
+ai_conversation,created_at,timestamp with time zone,,,NO
+ai_conversation,deleted_at,timestamp with time zone,,,YES
+ai_conversation,pair_id,uuid,,,YES
+ai_conversation,topic,character varying,,,NO
+ai_conversation,updated_at,timestamp with time zone,,,NO
+ai_conversation,user_id,uuid,,,NO
+ai_conversation,version,bigint,64,0,NO
+ai_message,content,text,,,NO
+ai_message,context_snapshot,jsonb,,,YES
+ai_message,conversation_id,uuid,,,NO
+ai_message,created_at,timestamp with time zone,,,NO
+ai_message,input_tokens,integer,32,0,YES
+ai_message,message_id,uuid,,,NO
+ai_message,message_status,character varying,,,NO
+ai_message,output_tokens,integer,32,0,YES
+ai_message,question_id,uuid,,,YES
+ai_message,sender_role,character varying,,,NO
+ai_message,sources,jsonb,,,YES
+ai_message,updated_at,timestamp with time zone,,,NO
+ai_message,version,bigint,64,0,NO
+alert,alert_id,uuid,,,NO
+alert,alert_status,character varying,,,NO
+alert,alert_type,character varying,,,NO
+alert,condition_operator,character varying,,,NO
+alert,cooldown_minutes,integer,32,0,YES
+alert,created_at,timestamp with time zone,,,NO
+alert,expires_at,timestamp with time zone,,,YES
+alert,indicator_name,character varying,,,YES
+alert,last_bar_open_time,timestamp with time zone,,,YES
+alert,last_evaluated_value,numeric,28,12,YES
+alert,last_triggered_at,timestamp with time zone,,,YES
+alert,market_type,character varying,,,NO
+alert,notify_email,boolean,,,NO
+alert,notify_in_app,boolean,,,NO
+alert,notify_push,boolean,,,NO
+alert,threshold_value,numeric,28,12,YES
+alert,timeframe,character varying,,,YES
+alert,trigger_count,integer,32,0,NO
+alert,trigger_mode,character varying,,,NO
+alert,updated_at,timestamp with time zone,,,NO
+alert,user_id,uuid,,,NO
+alert,version,bigint,64,0,NO
+alert,watchlist_id,uuid,,,NO
+audit_log,action_code,character varying,,,NO
+audit_log,audit_id,uuid,,,NO
+audit_log,created_at,timestamp with time zone,,,NO
+audit_log,entity_id,uuid,,,YES
+audit_log,entity_type,character varying,,,YES
+audit_log,ip_address,character varying,,,YES
+audit_log,new_value,jsonb,,,YES
+audit_log,old_value,jsonb,,,YES
+audit_log,updated_at,timestamp with time zone,,,NO
+audit_log,user_id,uuid,,,YES
+audit_log,version,bigint,64,0,NO
+binance_ban,banned_until,timestamp with time zone,,,NO
+binance_ban,market_type,character varying,,,NO
+binance_ban,reason,character varying,,,NO
+binance_ban,updated_at,timestamp with time zone,,,NO
+chart_drawing,created_at,timestamp with time zone,,,NO
+chart_drawing,drawing_id,uuid,,,NO
+chart_drawing,drawing_type,character varying,,,NO
+chart_drawing,is_hidden,boolean,,,NO
+chart_drawing,is_locked,boolean,,,NO
+chart_drawing,label_text,character varying,,,YES
+chart_drawing,layout_id,uuid,,,NO
+chart_drawing,points,jsonb,,,NO
+chart_drawing,style,jsonb,,,NO
+chart_drawing,updated_at,timestamp with time zone,,,NO
+chart_drawing,user_id,uuid,,,NO
+chart_drawing,version,bigint,64,0,NO
+chart_layout,created_at,timestamp with time zone,,,NO
+chart_layout,layout_id,uuid,,,NO
+chart_layout,layout_name,character varying,,,YES
+chart_layout,pair_id,uuid,,,NO
+chart_layout,seq_no,integer,32,0,NO
+chart_layout,updated_at,timestamp with time zone,,,NO
+chart_layout,user_id,uuid,,,NO
+chart_layout,version,bigint,64,0,NO
+coin,coin_id,uuid,,,NO
+coin,coin_name,character varying,,,NO
+coin,created_at,timestamp with time zone,,,NO
+coin,logo_url,character varying,,,YES
+coin,symbol,character varying,,,NO
+coin,updated_at,timestamp with time zone,,,NO
+coin,version,bigint,64,0,NO
+crypto_pair,base_coin_id,uuid,,,NO
+crypto_pair,created_at,timestamp with time zone,,,NO
+crypto_pair,display_order,integer,32,0,NO
+crypto_pair,futures_exchange_status,character varying,,,YES
+crypto_pair,futures_exchange_status_raw,text,,,YES
+crypto_pair,futures_market_max_qty,numeric,28,12,YES
+crypto_pair,futures_market_min_qty,numeric,28,12,YES
+crypto_pair,futures_market_step_size,numeric,28,12,YES
+crypto_pair,futures_max_num_algo_orders,integer,32,0,YES
+crypto_pair,futures_max_num_orders,integer,32,0,YES
+crypto_pair,futures_max_price,numeric,28,12,YES
+crypto_pair,futures_max_qty,numeric,28,12,YES
+crypto_pair,futures_min_notional,numeric,28,8,YES
+crypto_pair,futures_min_price,numeric,28,12,YES
+crypto_pair,futures_min_qty,numeric,28,12,YES
+crypto_pair,futures_multiplier_down,numeric,28,12,YES
+crypto_pair,futures_multiplier_up,numeric,28,12,YES
+crypto_pair,futures_step_size,numeric,28,12,YES
+crypto_pair,futures_tick_size,numeric,28,12,YES
+crypto_pair,is_futures_enabled,boolean,,,NO
+crypto_pair,is_spot_enabled,boolean,,,NO
+crypto_pair,last_synced_at,timestamp with time zone,,,YES
+crypto_pair,max_leverage,integer,32,0,YES
+crypto_pair,pair_id,uuid,,,NO
+crypto_pair,pair_status,character varying,,,NO
+crypto_pair,quote_coin_id,uuid,,,NO
+crypto_pair,spot_apply_max_to_market,boolean,,,YES
+crypto_pair,spot_apply_min_to_market,boolean,,,YES
+crypto_pair,spot_ask_multiplier_down,numeric,28,12,YES
+crypto_pair,spot_ask_multiplier_up,numeric,28,12,YES
+crypto_pair,spot_bid_multiplier_down,numeric,28,12,YES
+crypto_pair,spot_bid_multiplier_up,numeric,28,12,YES
+crypto_pair,spot_exchange_status,character varying,,,YES
+crypto_pair,spot_exchange_status_raw,text,,,YES
+crypto_pair,spot_market_max_qty,numeric,28,12,YES
+crypto_pair,spot_market_min_qty,numeric,28,12,YES
+crypto_pair,spot_market_step_size,numeric,28,12,YES
+crypto_pair,spot_max_notional,numeric,28,12,YES
+crypto_pair,spot_max_num_algo_orders,integer,32,0,YES
+crypto_pair,spot_max_num_orders,integer,32,0,YES
+crypto_pair,spot_max_price,numeric,28,12,YES
+crypto_pair,spot_max_qty,numeric,28,12,YES
+crypto_pair,spot_max_trailing_above_delta,integer,32,0,YES
+crypto_pair,spot_max_trailing_below_delta,integer,32,0,YES
+crypto_pair,spot_min_notional,numeric,28,8,YES
+crypto_pair,spot_min_price,numeric,28,12,YES
+crypto_pair,spot_min_qty,numeric,28,12,YES
+crypto_pair,spot_min_trailing_above_delta,integer,32,0,YES
+crypto_pair,spot_min_trailing_below_delta,integer,32,0,YES
+crypto_pair,spot_step_size,numeric,28,12,YES
+crypto_pair,spot_tick_size,numeric,28,12,YES
+crypto_pair,symbol,character varying,,,NO
+crypto_pair,updated_at,timestamp with time zone,,,NO
+crypto_pair,version,bigint,64,0,NO
+dropped_backfill_gap,dropped_at,timestamp with time zone,,,NO
+dropped_backfill_gap,failure_count,integer,32,0,NO
+dropped_backfill_gap,gap_from,timestamp with time zone,,,NO
+dropped_backfill_gap,gap_to,timestamp with time zone,,,NO
+dropped_backfill_gap,last_error,character varying,,,NO
+dropped_backfill_gap,market_type,character varying,,,NO
+dropped_backfill_gap,pair_id,uuid,,,NO
+dropped_backfill_gap,symbol,character varying,,,NO
+dropped_backfill_gap,timeframe,character varying,,,NO
+engagement,action_type,character varying,,,NO
+engagement,comment_id,uuid,,,YES
+engagement,created_at,timestamp with time zone,,,NO
+engagement,engagement_id,uuid,,,NO
+engagement,post_id,uuid,,,YES
+engagement,updated_at,timestamp with time zone,,,NO
+engagement,user_id,uuid,,,NO
+engagement,version,bigint,64,0,NO
+equity_snapshot,created_at,timestamp with time zone,,,NO
+equity_snapshot,futures_equity_amount,numeric,28,8,NO
+equity_snapshot,snapshot_date,date,,,NO
+equity_snapshot,snapshot_id,uuid,,,NO
+equity_snapshot,spot_equity_amount,numeric,28,8,NO
+equity_snapshot,total_equity_amount,numeric,28,8,NO
+equity_snapshot,updated_at,timestamp with time zone,,,NO
+equity_snapshot,user_id,uuid,,,NO
+equity_snapshot,version,bigint,64,0,NO
+event_publication,completion_attempts,integer,32,0,YES
+event_publication,completion_date,timestamp with time zone,,,YES
+event_publication,event_type,text,,,NO
+event_publication,id,uuid,,,NO
+event_publication,last_resubmission_date,timestamp with time zone,,,YES
+event_publication,listener_id,text,,,NO
+event_publication,publication_date,timestamp with time zone,,,NO
+event_publication,serialized_event,text,,,NO
+event_publication,status,text,,,YES
+forum_comment,author_id,uuid,,,NO
+forum_comment,comment_id,uuid,,,NO
+forum_comment,comment_status,character varying,,,NO
+forum_comment,content,text,,,NO
+forum_comment,created_at,timestamp with time zone,,,NO
+forum_comment,edited_at,timestamp with time zone,,,YES
+forum_comment,parent_comment_id,uuid,,,YES
+forum_comment,post_id,uuid,,,NO
+forum_comment,updated_at,timestamp with time zone,,,NO
+forum_comment,version,bigint,64,0,NO
+forum_post,author_id,uuid,,,NO
+forum_post,content,text,,,NO
+forum_post,created_at,timestamp with time zone,,,NO
+forum_post,edited_at,timestamp with time zone,,,YES
+forum_post,is_official,boolean,,,NO
+forum_post,market_type,character varying,,,YES
+forum_post,official_category,character varying,,,YES
+forum_post,post_id,uuid,,,NO
+forum_post,post_status,character varying,,,NO
+forum_post,post_type,character varying,,,NO
+forum_post,sentiment,character varying,,,YES
+forum_post,title,character varying,,,NO
+forum_post,updated_at,timestamp with time zone,,,NO
+forum_post,version,bigint,64,0,NO
+funding_rate_history,funding_rate,numeric,12,8,NO
+funding_rate_history,funding_time,timestamp with time zone,,,NO
+funding_rate_history,mark_price,numeric,28,12,NO
+funding_rate_history,pair_id,uuid,,,NO
+futures_account_config,created_at,timestamp with time zone,,,NO
+futures_account_config,dual_side_position,boolean,,,NO
+futures_account_config,liquidating_since,timestamp with time zone,,,YES
+futures_account_config,updated_at,timestamp with time zone,,,NO
+futures_account_config,user_id,uuid,,,NO
+futures_account_config,version,bigint,64,0,NO
+futures_margin_adjustment,adjustment_id,uuid,,,NO
+futures_margin_adjustment,adjustment_type,character varying,,,NO
+futures_margin_adjustment,amount,numeric,28,8,NO
+futures_margin_adjustment,created_at,timestamp with time zone,,,NO
+futures_margin_adjustment,iw_after_amount,numeric,28,8,NO
+futures_margin_adjustment,pair_id,uuid,,,NO
+futures_margin_adjustment,position_id,uuid,,,NO
+futures_margin_adjustment,ref_id,uuid,,,YES
+futures_margin_adjustment,ref_type,character varying,,,YES
+futures_margin_adjustment,updated_at,timestamp with time zone,,,NO
+futures_margin_adjustment,user_id,uuid,,,NO
+futures_margin_adjustment,version,bigint,64,0,NO
+futures_market_data,funding_rate,numeric,12,8,YES
+futures_market_data,index_price,numeric,28,12,YES
+futures_market_data,long_account_ratio,numeric,12,8,YES
+futures_market_data,long_short_ratio,numeric,12,8,YES
+futures_market_data,mark_price,numeric,28,12,YES
+futures_market_data,next_funding_time,timestamp with time zone,,,YES
+futures_market_data,open_interest,numeric,28,12,YES
+futures_market_data,open_interest_value,numeric,28,8,YES
+futures_market_data,pair_id,uuid,,,NO
+futures_market_data,short_account_ratio,numeric,12,8,YES
+futures_market_data,snapshot_time,timestamp with time zone,,,NO
+futures_position,close_avg_price,numeric,28,12,YES
+futures_position,close_reason,character varying,,,YES
+futures_position,closed_at,timestamp with time zone,,,YES
+futures_position,closed_quantity,numeric,28,12,NO
+futures_position,commission_amount,numeric,28,8,NO
+futures_position,created_at,timestamp with time zone,,,NO
+futures_position,direction,character varying,,,NO
+futures_position,entry_price,numeric,28,12,NO
+futures_position,funding_amount,numeric,28,8,NO
+futures_position,isolated_wallet_amount,numeric,28,8,YES
+futures_position,leverage,integer,32,0,NO
+futures_position,liquidation_fee_amount,numeric,28,8,NO
+futures_position,margin_type,character varying,,,NO
+futures_position,max_quantity,numeric,28,12,NO
+futures_position,opened_at,timestamp with time zone,,,NO
+futures_position,pair_id,uuid,,,NO
+futures_position,position_id,uuid,,,NO
+futures_position,position_side,character varying,,,NO
+futures_position,position_status,character varying,,,NO
+futures_position,quantity,numeric,28,12,NO
+futures_position,realized_pnl_amount,numeric,28,8,NO
+futures_position,returned_to_cross_amount,numeric,28,8,NO
+futures_position,updated_at,timestamp with time zone,,,NO
+futures_position,user_id,uuid,,,NO
+futures_position,version,bigint,64,0,NO
+futures_symbol_config,created_at,timestamp with time zone,,,NO
+futures_symbol_config,leverage,integer,32,0,NO
+futures_symbol_config,margin_type,character varying,,,NO
+futures_symbol_config,pair_id,uuid,,,NO
+futures_symbol_config,symbol_config_id,uuid,,,NO
+futures_symbol_config,updated_at,timestamp with time zone,,,NO
+futures_symbol_config,user_id,uuid,,,NO
+futures_symbol_config,version,bigint,64,0,NO
+legacy_paper_account,account_id,uuid,,,NO
+legacy_paper_account,created_at,timestamp with time zone,,,NO
+legacy_paper_account,position_mode,character varying,,,NO
+legacy_paper_account,updated_at,timestamp with time zone,,,NO
+legacy_paper_account,user_id,uuid,,,NO
+legacy_paper_account,version,bigint,64,0,NO
+legacy_paper_transfer,account_id,uuid,,,NO
+legacy_paper_transfer,amount,numeric,28,8,NO
+legacy_paper_transfer,client_transfer_id,character varying,,,NO
+legacy_paper_transfer,coin_id,uuid,,,NO
+legacy_paper_transfer,created_at,timestamp with time zone,,,NO
+legacy_paper_transfer,from_wallet,character varying,,,NO
+legacy_paper_transfer,to_wallet,character varying,,,NO
+legacy_paper_transfer,transfer_id,uuid,,,NO
+legacy_paper_transfer,updated_at,timestamp with time zone,,,NO
+legacy_paper_transfer,version,bigint,64,0,NO
+leverage_bracket,bracket_no,integer,32,0,NO
+leverage_bracket,maintenance_amount,numeric,28,8,NO
+leverage_bracket,maintenance_margin_rate,numeric,12,8,NO
+leverage_bracket,max_leverage,integer,32,0,NO
+leverage_bracket,notional_cap,numeric,28,8,NO
+leverage_bracket,notional_floor,numeric,28,8,NO
+leverage_bracket,pair_id,uuid,,,NO
+leverage_bracket,updated_at,timestamp with time zone,,,NO
+leverage_bracket,updated_by,uuid,,,YES
+market_incident,created_by,uuid,,,YES
+market_incident,expected_end_at,timestamp with time zone,,,YES
+market_incident,incident_kind,character varying,,,NO
+market_incident,last_live_at,timestamp with time zone,,,NO
+market_incident,market_incident_id,uuid,,,NO
+market_incident,market_type,character varying,,,NO
+market_incident,message,character varying,,,YES
+market_incident,paused_at,timestamp with time zone,,,NO
+market_incident,reason,character varying,,,NO
+market_incident,recovery_started_at,timestamp with time zone,,,YES
+market_incident,resumed_at,timestamp with time zone,,,YES
+market_incident,version,integer,32,0,NO
+matching_watermark,last_candle_open_time,timestamp with time zone,,,NO
+matching_watermark,market_type,character varying,,,NO
+matching_watermark,pair_id,uuid,,,NO
+matching_watermark,updated_at,timestamp with time zone,,,NO
+news_article,ai_body,text,,,YES
+news_article,ai_summary,text,,,YES
+news_article,ai_title,character varying,,,YES
+news_article,article_id,uuid,,,NO
+news_article,collected_at,timestamp with time zone,,,NO
+news_article,created_at,timestamp with time zone,,,NO
+news_article,excerpt,text,,,YES
+news_article,hidden_at,timestamp with time zone,,,YES
+news_article,hidden_by,uuid,,,YES
+news_article,image_url,character varying,,,YES
+news_article,original_url,character varying,,,NO
+news_article,published_at,timestamp with time zone,,,NO
+news_article,sentiment_label,character varying,,,YES
+news_article,source_id,uuid,,,NO
+news_article,summary_attempted_at,timestamp with time zone,,,YES
+news_article,summary_attempts,integer,32,0,NO
+news_article,summary_error,character varying,,,YES
+news_article,title,character varying,,,NO
+news_article,title_hash,character varying,,,NO
+news_article,updated_at,timestamp with time zone,,,NO
+news_article,url_hash,character varying,,,NO
+news_article,version,bigint,64,0,NO
+news_article_coin,article_id,uuid,,,NO
+news_article_coin,coin_id,uuid,,,NO
+news_article_coin,is_primary,boolean,,,NO
+news_article_tag,article_id,uuid,,,NO
+news_article_tag,tag_id,uuid,,,NO
+news_crawl_log,articles_found,integer,32,0,YES
+news_crawl_log,articles_inserted,integer,32,0,YES
+news_crawl_log,crawl_log_id,uuid,,,NO
+news_crawl_log,crawl_status,character varying,,,NO
+news_crawl_log,created_at,timestamp with time zone,,,NO
+news_crawl_log,error_message,text,,,YES
+news_crawl_log,finished_at,timestamp with time zone,,,YES
+news_crawl_log,source_id,uuid,,,NO
+news_crawl_log,started_at,timestamp with time zone,,,NO
+news_crawl_log,updated_at,timestamp with time zone,,,NO
+news_crawl_log,version,bigint,64,0,NO
+news_source,body_selector,character varying,,,YES
+news_source,category_filter,character varying,,,YES
+news_source,crawl_interval_minutes,integer,32,0,NO
+news_source,created_at,timestamp with time zone,,,NO
+news_source,excluded_selectors,character varying,,,YES
+news_source,feed_url,character varying,,,NO
+news_source,is_active,boolean,,,NO
+news_source,last_crawled_at,timestamp with time zone,,,YES
+news_source,managed_by,uuid,,,YES
+news_source,source_id,uuid,,,NO
+news_source,source_name,character varying,,,NO
+news_source,source_type,character varying,,,NO
+news_source,updated_at,timestamp with time zone,,,NO
+news_source,user_agent,character varying,,,YES
+news_source,version,bigint,64,0,NO
+news_tag,created_at,timestamp with time zone,,,NO
+news_tag,tag_id,uuid,,,NO
+news_tag,tag_name,character varying,,,NO
+news_tag,updated_at,timestamp with time zone,,,NO
+news_tag,version,bigint,64,0,NO
+notification,alert_id,uuid,,,YES
+notification,content,text,,,NO
+notification,created_at,timestamp with time zone,,,NO
+notification,is_read,boolean,,,NO
+notification,notification_id,uuid,,,NO
+notification,notification_type,character varying,,,NO
+notification,read_at,timestamp with time zone,,,YES
+notification,reference_id,uuid,,,YES
+notification,reference_type,character varying,,,YES
+notification,sent_via_email,boolean,,,NO
+notification,sent_via_push,boolean,,,NO
+notification,source_key,character varying,,,YES
+notification,title,character varying,,,NO
+notification,updated_at,timestamp with time zone,,,NO
+notification,user_id,uuid,,,NO
+notification,version,bigint,64,0,NO
+ohlcv,base_volume,numeric,28,12,NO
+ohlcv,close_price,numeric,28,12,NO
+ohlcv,close_time,timestamp with time zone,,,NO
+ohlcv,high_price,numeric,28,12,NO
+ohlcv,low_price,numeric,28,12,NO
+ohlcv,market_type,character varying,,,NO
+ohlcv,open_price,numeric,28,12,NO
+ohlcv,open_time,timestamp with time zone,,,NO
+ohlcv,pair_id,uuid,,,NO
+ohlcv,quote_volume,numeric,28,12,NO
+ohlcv,timeframe,character varying,,,NO
+ohlcv,trade_count,integer,32,0,YES
+order_fill,created_at,timestamp with time zone,,,NO
+order_fill,fee_amount,numeric,28,8,NO
+order_fill,fee_coin_id,uuid,,,NO
+order_fill,fill_id,uuid,,,NO
+order_fill,fill_price,numeric,28,12,NO
+order_fill,fill_quantity,numeric,28,12,NO
+order_fill,fill_source,character varying,,,NO
+order_fill,liquidity,character varying,,,NO
+order_fill,market_type,character varying,,,NO
+order_fill,order_id,uuid,,,NO
+order_fill,pair_id,uuid,,,NO
+order_fill,position_id,uuid,,,YES
+order_fill,position_side,character varying,,,YES
+order_fill,quote_amount,numeric,28,8,NO
+order_fill,quote_usdt_price,numeric,28,12,YES
+order_fill,quote_usdt_price_source,character varying,,,YES
+order_fill,realized_pnl_amount,numeric,28,8,YES
+order_fill,side,character varying,,,NO
+order_fill,source_time,timestamp with time zone,,,YES
+order_fill,traded_at,timestamp with time zone,,,NO
+order_fill,updated_at,timestamp with time zone,,,NO
+order_fill,user_id,uuid,,,NO
+order_fill,version,bigint,64,0,NO
+order_list,created_at,timestamp with time zone,,,NO
+order_list,list_client_order_id,character varying,,,NO
+order_list,list_id,uuid,,,NO
+order_list,list_status,character varying,,,NO
+order_list,list_type,character varying,,,NO
+order_list,market_type,character varying,,,NO
+order_list,pair_id,uuid,,,NO
+order_list,updated_at,timestamp with time zone,,,NO
+order_list,user_id,uuid,,,NO
+order_list,version,bigint,64,0,NO
+order_matching_watermark,last_candle_open_time,timestamp with time zone,,,YES
+order_matching_watermark,last_mark_candle_open_time,timestamp with time zone,,,YES
+order_matching_watermark,market_type,character varying,,,NO
+order_matching_watermark,pair_id,uuid,,,NO
+order_matching_watermark,updated_at,timestamp with time zone,,,NO
+post_coin,coin_id,uuid,,,NO
+post_coin,post_id,uuid,,,NO
+post_media,created_at,timestamp with time zone,,,NO
+post_media,duration_seconds,integer,32,0,YES
+post_media,file_size_bytes,bigint,64,0,YES
+post_media,height,integer,32,0,YES
+post_media,media_id,uuid,,,NO
+post_media,media_type,character varying,,,NO
+post_media,media_url,character varying,,,NO
+post_media,post_id,uuid,,,NO
+post_media,processing_status,character varying,,,NO
+post_media,sort_order,integer,32,0,NO
+post_media,storage_public_id,character varying,,,NO
+post_media,thumbnail_url,character varying,,,YES
+post_media,updated_at,timestamp with time zone,,,NO
+post_media,version,bigint,64,0,NO
+post_media,width,integer,32,0,YES
+post_report,created_at,timestamp with time zone,,,NO
+post_report,comment_id,uuid,,,YES
+post_report,description,text,,,YES
+post_report,post_id,uuid,,,NO
+post_report,reason,character varying,,,NO
+post_report,report_id,uuid,,,NO
+post_report,report_status,character varying,,,NO
+post_report,reported_content,text,,,YES
+post_report,reporter_id,uuid,,,NO
+post_report,resolution_action,character varying,,,YES
+post_report,resolved_at,timestamp with time zone,,,YES
+post_report,resolved_by,uuid,,,YES
+post_report,updated_at,timestamp with time zone,,,NO
+post_report,version,bigint,64,0,NO
+spot_market_data,base_volume_24h,numeric,28,12,YES
+spot_market_data,best_ask_price,numeric,28,12,YES
+spot_market_data,best_bid_price,numeric,28,12,YES
+spot_market_data,high_price_24h,numeric,28,12,YES
+spot_market_data,last_price,numeric,28,12,YES
+spot_market_data,low_price_24h,numeric,28,12,YES
+spot_market_data,pair_id,uuid,,,NO
+spot_market_data,price_change_percent_24h,numeric,28,10,YES
+spot_market_data,quote_volume_24h,numeric,28,12,YES
+spot_market_data,snapshot_time,timestamp with time zone,,,NO
+subscription_order,amount,numeric,18,0,NO
+subscription_order,created_at,timestamp with time zone,,,NO
+subscription_order,currency,character varying,,,NO
+subscription_order,expires_at,timestamp with time zone,,,NO
+subscription_order,gateway_payload,jsonb,,,YES
+subscription_order,gateway_response_code,character varying,,,YES
+subscription_order,gateway_transaction_no,character varying,,,YES
+subscription_order,handled_at,timestamp with time zone,,,YES
+subscription_order,handled_by,uuid,,,YES
+subscription_order,handling_note,character varying,,,YES
+subscription_order,ipn_received_at,timestamp with time zone,,,YES
+subscription_order,manual_handling,boolean,,,NO
+subscription_order,order_code,character varying,,,NO
+subscription_order,order_id,uuid,,,NO
+subscription_order,order_status,character varying,,,NO
+subscription_order,order_type,character varying,,,NO
+subscription_order,package_id,uuid,,,NO
+subscription_order,paid_at,timestamp with time zone,,,YES
+subscription_order,payment_gateway,character varying,,,NO
+subscription_order,updated_at,timestamp with time zone,,,NO
+subscription_order,user_id,uuid,,,NO
+subscription_order,version,bigint,64,0,NO
+subscription_package,active_alert_max,integer,32,0,YES
+subscription_package,active_plan_max,integer,32,0,YES
+subscription_package,advanced_performance,boolean,,,NO
+subscription_package,ai_daily_quota,integer,32,0,NO
+subscription_package,ai_performance_context,boolean,,,NO
+subscription_package,can_post_video,boolean,,,NO
+subscription_package,created_at,timestamp with time zone,,,NO
+subscription_package,currency,character varying,,,NO
+subscription_package,duration_days,integer,32,0,YES
+subscription_package,external_alert_channels,boolean,,,NO
+subscription_package,futures_analysis,boolean,,,NO
+subscription_package,indicator_alert,boolean,,,NO
+subscription_package,is_active,boolean,,,NO
+subscription_package,is_purchasable,boolean,,,NO
+subscription_package,news_ai_insight,boolean,,,NO
+subscription_package,package_code,character varying,,,NO
+subscription_package,package_id,uuid,,,NO
+subscription_package,package_name,character varying,,,NO
+subscription_package,price_amount,numeric,18,0,NO
+subscription_package,score_components,boolean,,,NO
+subscription_package,tier,character varying,,,NO
+subscription_package,tier_rank,smallint,16,0,NO
+subscription_package,updated_at,timestamp with time zone,,,NO
+subscription_package,version,bigint,64,0,NO
+subscription_package,watchlist_max,integer,32,0,YES
+system_event,category,character varying,,,NO
+system_event,error_type,character varying,,,NO
+system_event,fingerprint,character varying,,,NO
+system_event,first_seen_at,timestamp with time zone,,,NO
+system_event,last_seen_at,timestamp with time zone,,,NO
+system_event,message,character varying,,,YES
+system_event,occurrences,integer,32,0,NO
+system_event,operation,character varying,,,NO
+system_event,reference,character varying,,,YES
+system_event,source,character varying,,,NO
+system_event,system_event_id,uuid,,,NO
+system_setting,description,character varying,,,YES
+system_setting,setting_key,character varying,,,NO
+system_setting,setting_value,character varying,,,NO
+system_setting,updated_at,timestamp with time zone,,,NO
+system_setting,updated_by,uuid,,,YES
+system_setting,value_type,character varying,,,NO
+technical_indicator,bb_lower,numeric,28,10,YES
+technical_indicator,bb_middle,numeric,28,10,YES
+technical_indicator,bb_upper,numeric,28,10,YES
+technical_indicator,calculated_at,timestamp with time zone,,,NO
+technical_indicator,derivatives_score,numeric,5,2,YES
+technical_indicator,ema_20,numeric,28,10,YES
+technical_indicator,ema_200,numeric,28,10,YES
+technical_indicator,ema_50,numeric,28,10,YES
+technical_indicator,level_score,numeric,5,2,YES
+technical_indicator,macd_histogram,numeric,28,10,YES
+technical_indicator,macd_line,numeric,28,10,YES
+technical_indicator,macd_signal,numeric,28,10,YES
+technical_indicator,market_type,character varying,,,NO
+technical_indicator,momentum_score,numeric,5,2,YES
+technical_indicator,nearest_resistance,numeric,28,10,YES
+technical_indicator,nearest_support,numeric,28,10,YES
+technical_indicator,open_time,timestamp with time zone,,,NO
+technical_indicator,pair_id,uuid,,,NO
+technical_indicator,rsi_14,numeric,28,10,YES
+technical_indicator,scored_side,character varying,,,YES
+technical_indicator,score_version,character varying,,,YES
+technical_indicator,sma_20,numeric,28,10,YES
+technical_indicator,timeframe,character varying,,,NO
+technical_indicator,trend_score,numeric,5,2,YES
+technical_indicator,volume_score,numeric,5,2,YES
+technical_indicator,volume_sma_20,numeric,28,10,YES
+trade_order,activated_at,timestamp with time zone,,,YES
+trade_order,activation_price,numeric,28,12,YES
+trade_order,amend_count,integer,32,0,NO
+trade_order,amended_at,timestamp with time zone,,,YES
+trade_order,avg_price,numeric,28,12,YES
+trade_order,callback_rate,numeric,12,8,YES
+trade_order,client_order_id,character varying,,,NO
+trade_order,close_position,boolean,,,NO
+trade_order,closed_at,timestamp with time zone,,,YES
+trade_order,created_at,timestamp with time zone,,,NO
+trade_order,cum_quote_amount,numeric,28,8,NO
+trade_order,executed_quantity,numeric,28,12,NO
+trade_order,good_till_date,timestamp with time zone,,,YES
+trade_order,limit_price,numeric,28,12,YES
+trade_order,list_id,uuid,,,YES
+trade_order,market_type,character varying,,,NO
+trade_order,order_id,uuid,,,NO
+trade_order,order_status,character varying,,,NO
+trade_order,order_type,character varying,,,NO
+trade_order,orig_quantity,numeric,28,12,YES
+trade_order,pair_id,uuid,,,NO
+trade_order,parent_order_id,uuid,,,YES
+trade_order,plan_id,uuid,,,YES
+trade_order,position_side,character varying,,,YES
+trade_order,price_protect,boolean,,,NO
+trade_order,quote_order_amount,numeric,28,8,YES
+trade_order,reduce_only,boolean,,,NO
+trade_order,self_trade_prevention_mode,character varying,,,YES
+trade_order,side,character varying,,,NO
+trade_order,status_reason,character varying,,,YES
+trade_order,stop_price,numeric,28,12,YES
+trade_order,time_in_force,character varying,,,YES
+trade_order,trailing_extreme_price,numeric,28,12,YES
+trade_order,trigger_condition,character varying,,,YES
+trade_order,triggered_at,timestamp with time zone,,,YES
+trade_order,updated_at,timestamp with time zone,,,NO
+trade_order,user_id,uuid,,,NO
+trade_order,version,bigint,64,0,NO
+trade_order,working_type,character varying,,,YES
+trading_journal,analysis_timeframe,character varying,,,YES
+trading_journal,chart_image_public_id,character varying,,,YES
+trading_journal,chart_image_url,character varying,,,YES
+trading_journal,close_reason,character varying,,,YES
+trading_journal,created_at,timestamp with time zone,,,NO
+trading_journal,direction,character varying,,,NO
+trading_journal,entry_deviation_r,numeric,20,8,YES
+trading_journal,entry_fee_amount,numeric,28,8,YES
+trading_journal,entry_liquidity,character varying,,,YES
+trading_journal,entry_price,numeric,28,12,NO
+trading_journal,entry_time,timestamp with time zone,,,NO
+trading_journal,excluded_from_stats,boolean,,,NO
+trading_journal,exit_fee_amount,numeric,28,8,NO
+trading_journal,exit_notional,numeric,28,12,NO
+trading_journal,exit_price,numeric,28,12,YES
+trading_journal,exit_quantity,numeric,28,12,NO
+trading_journal,exit_realized_pnl,numeric,28,8,NO
+trading_journal,exit_time,timestamp with time zone,,,YES
+trading_journal,fee_amount,numeric,28,8,YES
+trading_journal,fill_indicators,jsonb,,,YES
+trading_journal,funding_fee_amount,numeric,28,8,YES
+trading_journal,funding_incomplete,boolean,,,NO
+trading_journal,journal_id,uuid,,,NO
+trading_journal,lessons_learned,text,,,YES
+trading_journal,level_change_count,integer,32,0,NO
+trading_journal,leverage,integer,32,0,YES
+trading_journal,liquidation_price,numeric,28,12,YES
+trading_journal,market_type,character varying,,,NO
+trading_journal,max_adverse_price,numeric,28,12,YES
+trading_journal,max_favorable_price,numeric,28,12,YES
+trading_journal,missing_funding_times,ARRAY,,,YES
+trading_journal,mistakes,text,,,YES
+trading_journal,original_stop_loss_price,numeric,28,12,YES
+trading_journal,original_take_profit_price,numeric,28,12,YES
+trading_journal,pair_id,uuid,,,NO
+trading_journal,paper_order_id,uuid,,,YES
+trading_journal,paper_position_id,uuid,,,YES
+trading_journal,plan_id,uuid,,,YES
+trading_journal,planned_entry_price,numeric,28,12,YES
+trading_journal,quantity,numeric,28,12,NO
+trading_journal,realized_pnl,numeric,28,8,YES
+trading_journal,risk_amount,numeric,28,8,YES
+trading_journal,setup_description,text,,,YES
+trading_journal,setup_score_at_fill,numeric,5,2,YES
+trading_journal,setup_score_at_plan,numeric,5,2,YES
+trading_journal,setup_score_drop_warned,boolean,,,YES
+trading_journal,setup_score_preset,character varying,,,YES
+trading_journal,source,character varying,,,NO
+trading_journal,stop_loss_price,numeric,28,12,YES
+trading_journal,stop_widened,boolean,,,NO
+trading_journal,strategy_id,uuid,,,YES
+trading_journal,take_profit_price,numeric,28,12,YES
+trading_journal,trade_status,character varying,,,NO
+trading_journal,updated_at,timestamp with time zone,,,NO
+trading_journal,user_id,uuid,,,NO
+trading_journal,version,bigint,64,0,NO
+trading_journal_level_change,changed_at,timestamp with time zone,,,NO
+trading_journal_level_change,created_at,timestamp with time zone,,,NO
+trading_journal_level_change,journal_id,uuid,,,NO
+trading_journal_level_change,level_change_id,uuid,,,NO
+trading_journal_level_change,new_stop_loss_price,numeric,28,12,YES
+trading_journal_level_change,new_take_profit_price,numeric,28,12,YES
+trading_journal_level_change,old_stop_loss_price,numeric,28,12,YES
+trading_journal_level_change,old_take_profit_price,numeric,28,12,YES
+trading_plan,activated_at,timestamp with time zone,,,YES
+trading_plan,analysis_timeframe,character varying,,,NO
+trading_plan,cancelled_at,timestamp with time zone,,,YES
+trading_plan,capital_amount,numeric,28,8,NO
+trading_plan,created_at,timestamp with time zone,,,NO
+trading_plan,direction,character varying,,,NO
+trading_plan,entry_price,numeric,28,12,YES
+trading_plan,entry_type,character varying,,,NO
+trading_plan,estimated_liquidation_price,numeric,28,12,YES
+trading_plan,executed_at,timestamp with time zone,,,YES
+trading_plan,expired_at,timestamp with time zone,,,YES
+trading_plan,expires_at,timestamp with time zone,,,YES
+trading_plan,fill_liquidity,character varying,,,YES
+trading_plan,fill_price,numeric,28,12,YES
+trading_plan,initial_margin,numeric,28,8,YES
+trading_plan,invalidated_at,timestamp with time zone,,,YES
+trading_plan,invalidation_price,numeric,28,12,YES
+trading_plan,invalidation_reason,character varying,,,YES
+trading_plan,leverage,integer,32,0,YES
+trading_plan,maintenance_margin_rate_used,numeric,12,8,YES
+trading_plan,margin_mode,character varying,,,YES
+trading_plan,market_type,character varying,,,NO
+trading_plan,max_entry_deviation_r,numeric,12,8,YES
+trading_plan,notional_value,numeric,28,8,YES
+trading_plan,pair_id,uuid,,,NO
+trading_plan,plan_id,uuid,,,NO
+trading_plan,plan_note,text,,,YES
+trading_plan,plan_status,character varying,,,NO
+trading_plan,planned_entry_price,numeric,28,12,YES
+trading_plan,position_quantity,numeric,28,12,YES
+trading_plan,reward_amount,numeric,28,8,YES
+trading_plan,risk_amount,numeric,28,8,YES
+trading_plan,risk_percent,numeric,6,3,NO
+trading_plan,risk_reward_ratio,numeric,20,8,YES
+trading_plan,setup_score_at_plan,numeric,5,2,YES
+trading_plan,setup_score_preset,character varying,,,YES
+trading_plan,stop_loss_price,numeric,28,12,NO
+trading_plan,take_profit_price,numeric,28,12,NO
+trading_plan,updated_at,timestamp with time zone,,,NO
+trading_plan,user_id,uuid,,,NO
+trading_plan,version,bigint,64,0,NO
+trading_plan,estimated_entry_fee,numeric,28,8,YES
+trading_plan,estimated_slippage,numeric,28,8,YES
+trading_plan,estimated_stop_loss_exit_fee,numeric,28,8,YES
+trading_plan,estimated_take_profit_exit_fee,numeric,28,8,YES
+trading_plan,fee_share_of_risk,numeric,20,8,YES
+trading_plan,loss_at_stop_loss,numeric,28,8,YES
+trading_plan,net_risk_reward_ratio,numeric,20,8,YES
+trading_plan_warning,created_at,timestamp with time zone,,,NO
+trading_plan_warning,plan_id,uuid,,,NO
+trading_plan_warning,severity,character varying,,,NO
+trading_plan_warning,updated_at,timestamp with time zone,,,NO
+trading_plan_warning,version,bigint,64,0,NO
+trading_plan_warning,warning_id,uuid,,,NO
+trading_plan_warning,warning_message,character varying,,,NO
+trading_plan_warning,warning_type,character varying,,,NO
+trading_strategy,created_at,timestamp with time zone,,,NO
+trading_strategy,description,text,,,YES
+trading_strategy,strategy_code,character varying,,,NO
+trading_strategy,strategy_id,uuid,,,NO
+trading_strategy,strategy_name,character varying,,,NO
+trading_strategy,updated_at,timestamp with time zone,,,NO
+trading_strategy,version,bigint,64,0,NO
+user_account,account_status,character varying,,,NO
+user_account,created_at,timestamp with time zone,,,NO
+user_account,email,character varying,,,NO
+user_account,email_verified_at,timestamp with time zone,,,YES
+user_account,failed_login_count,integer,32,0,NO
+user_account,failed_password_change_count,integer,32,0,NO
+user_account,last_login_at,timestamp with time zone,,,YES
+user_account,locked_until,timestamp with time zone,,,YES
+user_account,password_hash,character varying,,,NO
+user_account,role,character varying,,,NO
+user_account,updated_at,timestamp with time zone,,,NO
+user_account,user_id,uuid,,,NO
+user_account,version,bigint,64,0,NO
+user_device,created_at,timestamp with time zone,,,NO
+user_device,device_id,uuid,,,NO
+user_device,fcm_token,character varying,,,NO
+user_device,is_active,boolean,,,NO
+user_device,last_seen_at,timestamp with time zone,,,YES
+user_device,platform,character varying,,,NO
+user_device,updated_at,timestamp with time zone,,,NO
+user_device,user_id,uuid,,,NO
+user_device,version,bigint,64,0,NO
+user_profile,avatar_public_id,character varying,,,YES
+user_profile,avatar_url,character varying,,,YES
+user_profile,banner_public_id,character varying,,,YES
+user_profile,banner_url,character varying,,,YES
+user_profile,bio,character varying,,,YES
+user_profile,created_at,timestamp with time zone,,,NO
+user_profile,default_capital,numeric,28,8,YES
+user_profile,default_risk_percent,numeric,6,3,YES
+user_profile,display_name,character varying,,,NO
+user_profile,notify_email,boolean,,,NO
+user_profile,notify_push,boolean,,,NO
+user_profile,risk_profile,character varying,,,NO
+user_profile,trading_style,character varying,,,YES
+user_profile,updated_at,timestamp with time zone,,,NO
+user_profile,user_id,uuid,,,NO
+user_profile,version,bigint,64,0,NO
+user_profile,website_url,character varying,,,YES
+user_relation,created_at,timestamp with time zone,,,NO
+user_relation,relation_id,uuid,,,NO
+user_relation,relation_type,character varying,,,NO
+user_relation,source_user_id,uuid,,,NO
+user_relation,target_user_id,uuid,,,NO
+user_relation,updated_at,timestamp with time zone,,,NO
+user_relation,version,bigint,64,0,NO
+user_subscription,bonus_days,integer,32,0,NO
+user_subscription,carried_from_id,uuid,,,YES
+user_subscription,carried_value_vnd,numeric,18,0,NO
+user_subscription,created_at,timestamp with time zone,,,NO
+user_subscription,end_at,timestamp with time zone,,,NO
+user_subscription,order_id,uuid,,,NO
+user_subscription,reminded_at,timestamp with time zone,,,YES
+user_subscription,start_at,timestamp with time zone,,,NO
+user_subscription,subscription_id,uuid,,,NO
+user_subscription,subscription_status,character varying,,,NO
+user_subscription,updated_at,timestamp with time zone,,,NO
+user_subscription,user_id,uuid,,,NO
+user_subscription,value_vnd,numeric,18,0,NO
+user_subscription,version,bigint,64,0,NO
+user_token,created_at,timestamp with time zone,,,NO
+user_token,expires_at,timestamp with time zone,,,NO
+user_token,token_family_id,uuid,,,YES
+user_token,token_hash,character varying,,,NO
+user_token,token_id,uuid,,,NO
+user_token,token_type,character varying,,,NO
+user_token,updated_at,timestamp with time zone,,,NO
+user_token,used_at,timestamp with time zone,,,YES
+user_token,user_id,uuid,,,NO
+user_token,version,bigint,64,0,NO
+verification_resend_attempt,address_hash,character varying,,,NO
+verification_resend_attempt,attempt_id,uuid,,,NO
+verification_resend_attempt,counts_toward_limit,boolean,,,NO
+verification_resend_attempt,requested_at,timestamp with time zone,,,NO
+wallet_balance,balance_id,uuid,,,NO
+wallet_balance,coin_id,uuid,,,NO
+wallet_balance,cost_basis_amount,numeric,28,8,YES
+wallet_balance,created_at,timestamp with time zone,,,NO
+wallet_balance,free_amount,numeric,28,8,NO
+wallet_balance,locked_amount,numeric,28,8,NO
+wallet_balance,updated_at,timestamp with time zone,,,NO
+wallet_balance,user_id,uuid,,,NO
+wallet_balance,version,bigint,64,0,NO
+wallet_balance,wallet_type,character varying,,,NO
+wallet_ledger_entry,amount,numeric,28,8,NO
+wallet_ledger_entry,balance_after_amount,numeric,28,8,NO
+wallet_ledger_entry,client_transfer_id,character varying,,,YES
+wallet_ledger_entry,coin_id,uuid,,,NO
+wallet_ledger_entry,created_at,timestamp with time zone,,,NO
+wallet_ledger_entry,entry_id,uuid,,,NO
+wallet_ledger_entry,entry_type,character varying,,,NO
+wallet_ledger_entry,pair_id,uuid,,,YES
+wallet_ledger_entry,ref_id,uuid,,,YES
+wallet_ledger_entry,ref_type,character varying,,,YES
+wallet_ledger_entry,updated_at,timestamp with time zone,,,NO
+wallet_ledger_entry,user_id,uuid,,,NO
+wallet_ledger_entry,version,bigint,64,0,NO
+wallet_ledger_entry,wallet_type,character varying,,,NO
+watchlist,added_at,timestamp with time zone,,,NO
+watchlist,created_at,timestamp with time zone,,,NO
+watchlist,label,character varying,,,YES
+watchlist,note,text,,,YES
+watchlist,pair_id,uuid,,,NO
+watchlist,sort_order,integer,32,0,NO
+watchlist,updated_at,timestamp with time zone,,,NO
+watchlist,user_id,uuid,,,NO
+watchlist,version,bigint,64,0,NO
+watchlist,watchlist_id,uuid,,,NO
+wallet_reset,created_at,timestamp with time zone,,,NO
+wallet_reset,period_start,timestamp with time zone,,,NO
+wallet_reset,reset_at,timestamp with time zone,,,NO
+wallet_reset,reset_id,uuid,,,NO
+wallet_reset,updated_at,timestamp with time zone,,,NO
+wallet_reset,user_id,uuid,,,NO
+wallet_reset,version,bigint,64,0,NO
+wallet_reset,worth_after_futures_amount,numeric,28,8,NO
+wallet_reset,worth_after_spot_amount,numeric,28,8,NO
+wallet_reset,worth_before_futures_amount,numeric,28,8,NO
+wallet_reset,worth_before_spot_amount,numeric,28,8,NO

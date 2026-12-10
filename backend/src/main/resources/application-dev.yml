@@ -1,0 +1,176 @@
+spring:
+  datasource:
+    # Host and database name have a local default; the password never does, so an unset
+    # environment fails at start-up instead of falling back to a value someone could guess.
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/cryptopilot}
+    username: ${DB_USER:cryptopilot}
+    password: ${DB_PASSWORD}
+  flyway:
+    # Development, and nowhere else, also applies the sample data. The list replaces the one in the
+    # base configuration rather than adding to it, which is why the production path is repeated
+    # here: a developer database is the production schema plus the demo set, in that order.
+    locations: classpath:db/migration,classpath:db/demo
+
+logging:
+  level:
+    com.cryptopilot: DEBUG
+
+cryptopilot:
+  outbox:
+    # T-056 runs in this profile: failed event deliveries (mail) are retried.
+    enabled: true
+  web:
+    # A local proxy (e.g. a dev server forwarding /api) may pass the browser's address.
+    trusted-proxies: ${TRUSTED_PROXIES:127.0.0.1,::1}
+    cors:
+      # Any local port, for the web dev server and Flutter web.
+      allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*}
+    rate-limit:
+      # On, at ten times the production limits, so local work rarely meets them.
+      enabled: true
+      login: ${RATE_LIMIT_LOGIN:100}
+      auth: ${RATE_LIMIT_AUTH:200}
+      api: ${RATE_LIMIT_API:1200}
+      paper-orders: ${RATE_LIMIT_PAPER_ORDERS:500}
+      guest: ${RATE_LIMIT_GUEST:3000}
+      # TR-35 chart pages, per client address, signed in or not: a page the cache misses costs exchange weight.
+      chart-candles: ${RATE_LIMIT_CHART_CANDLES:600}
+      # TR-36 latency sample batches, per account: a client reports now and then.
+      latency-samples: ${RATE_LIMIT_LATENCY_SAMPLES:120}
+  billing:
+    # The gateways' test environments; production names its own addresses.
+    sepay:
+      checkout-url: ${SEPAY_CHECKOUT_URL:https://pay-sandbox.sepay.vn/v1/checkout/init}
+      api-url: ${SEPAY_API_URL:https://pgapi-sandbox.sepay.vn}
+    momo:
+      endpoint: ${MOMO_ENDPOINT:https://test-payment.momo.vn}
+    reconcile:
+      # NSF-13 runs in this profile: unconfirmed orders are asked about at their gateway, unpaid ones expire.
+      enabled: true
+    subscription-sweep:
+      # NSF-14 runs in this profile: ended subscriptions expire hourly (BR-64), the 3-day reminder is sent once.
+      enabled: true
+  media:
+    sweep:
+      # Runs in this profile: files no post carries are deleted from Cloudinary daily.
+      enabled: true
+  community:
+    coin-sentiment:
+      # The leaning per coin of the market list is recomputed every minute (application.yml).
+      enabled: true
+  notification:
+    market-broadcast:
+      # D-159 runs in this profile: every other Trader hears of a market incident in the bell.
+      enabled: true
+    sweep:
+      # NSF-17 runs in this profile: notifications older than 90 days are deleted daily.
+      enabled: true
+  auth:
+    token-sweep:
+      # NSF-17 runs in this profile: expired refresh tokens are deleted daily.
+      enabled: true
+  market:
+    test-tools:
+      # RF-07 price replay and RF-12 stream fault switch (application.yml).
+      enabled: true
+    fallback:
+      # D-159: display-only reference prices while a market's exchange data is lost (application.yml).
+      enabled: true
+    coinpaprika:
+      # Coin names, logos and supplies and the whole market's cap (application.yml).
+      enabled: true
+    fear-greed:
+      # The Fear & Greed Index of the market list (application.yml).
+      enabled: true
+    coin-list:
+      # The market list of coins is rebuilt every minute (application.yml).
+      enabled: true
+    sync:
+      # NSF-01 runs in this profile: at start-up and on the schedule of application.yml.
+      enabled: true
+      # The demo pairs (Q-05), created INACTIVE by NSF-01 the first time each market lists them; an
+      # administrator activates them (here Q-16 does, see demo below). Each is spelled the same on Spot and
+      # USD-M futures (Q-14).
+      seed-symbols:
+        - BTCUSDT
+        - ETHUSDT
+        - BNBUSDT
+        - SOLUSDT
+        - XRPUSDT
+        - DOGEUSDT
+        - ADAUSDT
+        - AVAXUSDT
+        - LINKUSDT
+        - LTCUSDT
+        - BCHUSDT
+        - UNIUSDT
+        - ARBUSDT
+    backfill:
+      # NSF-02 runs in this profile: after each symbol synchronisation and on the hourly schedule of
+      # application.yml, within half of each venue's weight budget.
+      enabled: true
+    health:
+      # D-159: trading pauses while a market's exchange data is lost.
+      enabled: true
+    stream:
+      # NSF-03 runs in this profile: the streams of the pairs an administrator enabled (BR-07).
+      enabled: true
+    cache:
+      # T-022 runs in this profile: the latest prices are written to Redis.
+      enabled: true
+    hub:
+      # T-022 runs in this profile: the market topics are pushed to STOMP clients.
+      enabled: true
+    futures-metrics:
+      # NSF-04 runs in this profile: the futures metrics and funding settlements of the streamed pairs.
+      enabled: true
+    demo:
+      # Q-16, dev only: activate the seed symbols above on every market where the exchange trades them, once
+      # after the first symbol synchronisation, so NSF-03 has pairs to stream. Never set in prod (BR-07).
+      activate-seed-symbols: true
+  trading:
+    expiry:
+      # NSF-09 runs in this profile: ACTIVE plans whose expiry has come are expired every minute.
+      enabled: true
+    matching:
+      replay:
+        # T-043 runs in this profile: after a restart, the closed 1-minute candles missed since the
+        # watermark are fetched from the exchange and replayed (A-04).
+        enabled: true
+  paper:
+    equity-snapshot:
+      # TR-13 runs in this profile: every paper account's worth is recorded at 00:00 UTC.
+      enabled: true
+    funding:
+      # TR-24 runs in this profile: the funding of paper Futures positions is settled every minute.
+      enabled: true
+    grant-cost:
+      # PT-R13 runs in this profile: the granted coins without a cost get one once they have a price.
+      enabled: true
+    pair-stop-sweep:
+      # NSF-01 runs in this profile: Spot paper orders left open on a pair that stopped trading are cancelled.
+      enabled: true
+    matching:
+      replay:
+        # TR-02, Q-T6 run in this profile: after a restart or a lost stream, the closed 1-minute candles the
+        # paper matching engine missed are fetched from the exchange and replayed.
+        enabled: true
+  journal:
+    funding-correction:
+      # T-048b runs in this profile: closed trades whose funding was incomplete are recomputed every 10 minutes.
+      enabled: true
+  alert:
+    # NSF-06 runs in this profile: PRICE alerts on the 1-minute candle updates, and the expiry sweep.
+    enabled: true
+    expiry-sweep:
+      enabled: true
+    replay:
+      # T-111: the 1-minute prices missed while a stream was lost or the application was down, replayed (15 min).
+      enabled: true
+  news:
+    crawl:
+      # NSF-10 runs in this profile: the active sources whose interval has elapsed, every 5 minutes.
+      enabled: true
+    summary:
+      # NSF-11 runs in this profile: the articles without a summary, through the AI Service, every 5 minutes.
+      enabled: true

@@ -1,0 +1,769 @@
+spring:
+  datasource:
+    hikari:
+      # TR-02: every order placement holds a connection for its whole transaction, so the pool is what many Traders
+      # placing at once wait on. The default of 10 is too few; a deployment sets DB_POOL_SIZE to what its Postgres
+      # (max_connections) can spare. Waiting longer than the timeout answers 5xx rather than hanging.
+      # D-93: an indicator or open interest alert trigger holds a second connection while the thread that committed
+      # the candle or the reading still holds its own, which alone needs 22 = 2 x 4 candle partitions + 2 alert
+      # partitions + 2 for the NSF-04 thread + 10 for web requests and schedulers. 30 covers both and stays well
+      # under PostgreSQL's default max_connections of 100.
+      maximum-pool-size: ${DB_POOL_MAX:30}
+      # Opened on demand above this: an idle instance, or one of the many contexts a test run keeps, holds only these.
+      minimum-idle: ${DB_POOL_MIN_IDLE:5}
+      connection-timeout: ${DB_POOL_TIMEOUT_MS:10000}
+  data:
+    redis:
+      # The latest-price cache (TD 5.6, ADR-005). Local defaults; a deployment sets REDIS_HOST/PORT/PASSWORD.
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 2s
+  application:
+    name: cryptopilot
+  modulith:
+    events:
+      # ADR-010, T-056: the transactional outbox. Flyway owns event_publication (V1), so the registry never creates it.
+      jdbc:
+        schema-initialization:
+          enabled: false
+      # Only @ApplicationModuleListener deliveries are recorded; the in-memory @TransactionalEventListener hand-offs of
+      # the market, trading, paper and watchlist workers stay as they were.
+      registry-trigger-annotation: org.springframework.modulith.events.ApplicationModuleListener
+      # A delivered publication is deleted at once: the auth events carry a working link (A-18), which must not stay
+      # in the table after the mail went out.
+      completion-mode: delete
+      # Left off: OutboxProcessorJob runs at start-up instead, after the application is ready and within the retry cap.
+      republish-outstanding-events-on-restart: false
+  mail:
+    # T-057: the SMTP server of the mail adapter. Empty host: no mail is sent and the links are logged instead (never
+    # in prod, which refuses to start). STARTTLS is required: a server that does not offer it gets neither the login nor
+    # the mail, and the delivery fails and is retried. Only a local sink such as Mailpit sets SMTP_STARTTLS_REQUIRED=false.
+    host: ${SMTP_HOST:}
+    port: ${SMTP_PORT:587}
+    username: ${SMTP_USER:}
+    password: ${SMTP_PASSWORD:}
+    default-encoding: UTF-8
+    properties:
+      "[mail.smtp.starttls.enable]": true
+      "[mail.smtp.starttls.required]": ${SMTP_STARTTLS_REQUIRED:true}
+      "[mail.smtp.ssl.checkserveridentity]": true
+      "[mail.smtp.connectiontimeout]": 5000
+      "[mail.smtp.timeout]": 10000
+      "[mail.smtp.writetimeout]": 10000
+  threads:
+    virtual:
+      enabled: true
+  task:
+    scheduling:
+      # The default scheduler of the jobs (SchedulingConfig): its jobs are short, a few at a time. The background and
+      # backfill schedulers keep these settings but set their own size and prefix.
+      pool:
+        size: 8
+      thread-name-prefix: app-scheduler-
+  jpa:
+    hibernate:
+      # Flyway owns the schema; Hibernate only checks that the entities match it, and refuses to
+      # start when they do not (Q-10). Never `update`, never `create`: a mapping change has to be
+      # written as a migration and reviewed, not applied by the ORM at start-up.
+      ddl-auto: validate
+    # The persistence context ends with the transaction. Leaving it open across the view would let
+    # a controller trigger a lazy load, which the layer rules of the design forbid.
+    open-in-view: false
+    properties:
+      hibernate:
+        # TR-02: a paper order writes the order, its fill, two to three ledger entries and two balances at commit.
+        # Sent as one batch per table instead of one round trip per row; the keys are UUID v7 generated in the
+        # application, so nothing waits for the database to return an id.
+        jdbc:
+          batch_size: 50
+          batch_versioned_data: true
+        order_inserts: true
+        order_updates: true
+  flyway:
+    # The production migration path, and only it. Sample data lives in classpath:db/demo, which the
+    # dev profile adds; nothing here reaches it, so a staging or production database cannot acquire
+    # a demo row by way of a flag that was left in the wrong state.
+    locations: classpath:db/migration
+    # The schema is written by hand and applied only forwards; dropping it is never a build step.
+    clean-disabled: true
+    placeholders:
+      # The bootstrap administrator's password, already hashed, from the environment. No password
+      # and no hash is ever committed. The fallback is not a hash in any format an encoder produces,
+      # so until the environment supplies one the seeded account exists but no password matches it.
+      admin_password_hash: ${ADMIN_PASSWORD_HASH:!ADMIN_PASSWORD_HASH_NOT_SET}
+      # The same, for the demo trader of classpath:db/demo. It is declared here rather than beside
+      # the dev profile so that the placeholder resolves whatever locations are configured.
+      demo_password_hash: ${DEMO_PASSWORD_HASH:!DEMO_PASSWORD_HASH_NOT_SET}
+
+cryptopilot:
+  # The deployment this instance runs on: development, staging or production. The prod profile defaults it to
+  # production, so staging sets CRYPTOPILOT_ENVIRONMENT=staging. DemoEnvironmentGuard refuses the demo profile
+  # anywhere but development and staging (D-120).
+  environment: ${CRYPTOPILOT_ENVIRONMENT:development}
+  outbox:
+    # T-056, ADR-010: resubmits the event publications whose listener failed. Off here, on in the dev and prod
+    # profiles, so a test context schedules nothing.
+    enabled: false
+    interval: 1m
+    # A failed delivery is retried at least 1, 2 and then 4 minutes after its last attempt, at most max-retries times.
+    # A retry runs on the first run after it is due, so with a 1-minute interval the waits are about 2, 2 and 4 minutes.
+    first-retry-after: 1m
+    max-retries: 3
+    # A publication still unfinished this long after its last attempt is taken for crashed and retried.
+    stale-after: 5m
+    # Anything older is deleted, delivered or not: the longest link an event carries lives 24 hours (BR-01).
+    retention: 24h
+  community:
+    coin-sentiment:
+      # D-125: the leaning per coin of the market list is recomputed in the background and requests read the last
+      # answer. Off here and in calibration, on in the dev and prod profiles; without the job a request recomputes
+      # an answer older than refresh-interval.
+      enabled: false
+      refresh-interval: 60s
+  media:
+    cloudinary:
+      # T-061 (D-98): the account post images and videos are stored in. The browser uploads straight to Cloudinary
+      # with a form the backend signs; the secret never leaves the backend. All three empty: posts with media are
+      # refused and text posts work (dev and tests); the prod profile refuses to start.
+      cloud-name: ${CLOUDINARY_CLOUD_NAME:}
+      api-key: ${CLOUDINARY_API_KEY:}
+      api-secret: ${CLOUDINARY_API_SECRET:}
+      api-base-url: https://api.cloudinary.com
+      # Every file of a post is stored under <folder>/<uploader account>/<random key>.
+      folder: cryptopilot/posts
+      connect-timeout: 5s
+      read-timeout: 10s
+    sweep:
+      # Files uploaded with a signed form but never attached to a post, or left by a failed deletion, are deleted
+      # once older than the grace period. Daily; off here, on in the dev and prod profiles.
+      enabled: false
+      cron: "0 45 0 * * *"
+      zone: UTC
+      grace: 24h
+      max-pages: 20
+  billing:
+    # D-147: the page a payment gateway sends the browser back to (SCR-31); the order code is added as orderCode.
+    return-url: ${PUBLIC_BASE_URL:http://localhost:5173}/subscription/payment-result
+    # D-147: the SePay Payment Gateway; empty credentials leave SePay unavailable (deploy/.env.example).
+    sepay:
+      merchant-id: ${SEPAY_MERCHANT_ID:}
+      secret-key: ${SEPAY_SECRET_KEY:}
+      ipn-secret-key: ${SEPAY_IPN_SECRET_KEY:}
+      # The checkout form and the order query API of NSF-13; empty here (SePay unavailable), the dev profile names
+      # the sandbox.
+      checkout-url: ${SEPAY_CHECKOUT_URL:}
+      api-url: ${SEPAY_API_URL:}
+    # D-147: MoMo, test environment only (real MoMo payments need a registered business). Empty keys, an empty
+    # endpoint (named in the dev profile) or an empty IPN address (the public URL of /api/v1/billing/ipn/momo) leave
+    # MoMo unavailable.
+    momo:
+      partner-code: ${MOMO_PARTNER_CODE:}
+      access-key: ${MOMO_ACCESS_KEY:}
+      secret-key: ${MOMO_SECRET_KEY:}
+      endpoint: ${MOMO_ENDPOINT:}
+      ipn-url: ${MOMO_IPN_URL:}
+    # NSF-13: PENDING orders older than `after` are asked about every `interval`; on in the dev and prod profiles.
+    reconcile:
+      interval: PT5M
+      after: PT5M
+      batch-size: 50
+  notification:
+    mail:
+      # T-057: the sender address, and the web application the mailed links open (/verify-email, /reset-password).
+      from: ${SMTP_FROM:no-reply@cryptopilot.local}
+      public-base-url: ${PUBLIC_BASE_URL:http://localhost:5173}
+    market-broadcast:
+      # D-159: the Traders a market incident does not affect get one general notice in the bell, this long after the
+      # announcement, so whoever was told already is left out. Off here, on in the dev and prod profiles.
+      enabled: false
+      delay: 30s
+    sweep:
+      # NSF-17, notifications: daily, deletes those older than the retention (90 days, SRS 3.4.5). Off here, on in
+      # the dev and prod profiles, so a test context schedules nothing.
+      enabled: false
+      cron: "0 30 0 * * *"
+      zone: UTC
+      retention: 90d
+  push:
+    # T-058, NSF-15: the Firebase service account key file; empty, pushes are logged instead of sent.
+    credentials-file: ${FCM_SERVICE_ACCOUNT_PATH:}
+    project-id: ${FCM_PROJECT_ID:}
+  web:
+    # Reverse proxies whose X-Forwarded-For is believed: addresses or CIDR ranges, comma-separated. Empty trusts none,
+    # so the direct peer is the client. Set wherever Nginx sits in front.
+    trusted-proxies: ${TRUSTED_PROXIES:}
+    cors:
+      # TD 5.3: the browser origins that may call the REST API and open /ws, one list for both, comma-separated
+      # (scheme://host[:port]). Empty allows no cross-origin caller.
+      allowed-origins: ${CORS_ALLOWED_ORIGINS:}
+    rate-limit:
+      # ADR-014: requests per one-minute window and subject (login and the other public auth calls per client address,
+      # authenticated calls per account, calls without an account per client address). Off here so a test context is
+      # not limited; on in the dev and prod profiles.
+      enabled: false
+      window: 1m
+      login: ${RATE_LIMIT_LOGIN:10}
+      auth: ${RATE_LIMIT_AUTH:20}
+      api: ${RATE_LIMIT_API:120}
+      # Guests (public market data and forum reads, D-99), per client address: several Guests may share one.
+      guest: ${RATE_LIMIT_GUEST:300}
+      # TR-35 chart pages, per client address, signed in or not: a page the cache misses costs exchange weight.
+      chart-candles: ${RATE_LIMIT_CHART_CANDLES:60}
+      # TR-36 latency sample batches, per account: a client reports now and then.
+      latency-samples: ${RATE_LIMIT_LATENCY_SAMPLES:12}
+      # Placing a paper order is counted apart from the calls above, in a window of its own, as Binance does (50 new
+      # orders in 10 seconds); cancels and reads are not counted.
+      paper-orders: ${RATE_LIMIT_PAPER_ORDERS:50}
+      paper-orders-window: 10s
+  realtime:
+    # TD 9: the STOMP endpoint's transport limits, so one slow client cannot hold the others (Spring's per-session
+    # decorator buffers up to the limit, then closes that session). Its origins are cryptopilot.web.cors above.
+    send-time-limit: 10s
+    send-buffer-size-limit: 512KB
+  auth:
+    token:
+      # SRS 3.2.3 states all three windows. They are declared rather than hard-coded because an
+      # incident that needs every access token in the estate to age out faster is answered by a
+      # restart, not by a release; the values themselves are the SRS values and a test asserts them.
+      access-token-ttl: 15m
+      refresh-token-ttl: 7d
+      remember-me-refresh-token-ttl: 30d
+      # The HS256 signing key, from the environment, with no fallback of any kind (D-20). A default
+      # here would be a key held by every reader of this repository, and a token signed with it would
+      # be a session on any deployment that forgot to override it. An environment that supplies
+      # nothing fails at start-up, which is the only safe way for this particular value to be missing.
+      secret: ${JWT_SECRET}
+    token-sweep:
+      # NSF-17, refresh tokens: daily, deletes those past their own expiry; used ones are kept until then so a
+      # replay still revokes the family. Off here, on in the dev and prod profiles, so a test context schedules
+      # nothing.
+      enabled: false
+      cron: "0 15 0 * * *"
+      zone: UTC
+  admin:
+    system-health:
+      # UC-52: a feed is stale once its latest candle is older than the shortest stored timeframe (15m) plus this.
+      feed-grace: 2m
+  market:
+    binance:
+      # The public market data API only (BR-09): no key, no account, no order endpoint. Hosts and
+      # per-minute REQUEST_WEIGHT budgets are the documented values, verified 2026-09-24 and recorded
+      # with their sources in TECHNICAL_DESIGN 7.1.1. The client reads the used weight from every
+      # response and stops for the rest of the minute at weight-pause-percent of the budget.
+      spot:
+        base-url: https://api.binance.com
+        request-weight-per-minute: 6000
+      futures:
+        base-url: https://fapi.binance.com
+        request-weight-per-minute: 2400
+      connect-timeout: 5s
+      read-timeout: 10s
+      weight-pause-percent: 80
+      # When a 429 or 418 carries no Retry-After. The documented bans start at two minutes.
+      default-retry-after: 2m
+      retry:
+        # Transient failures only (5xx, timeouts, refused connections), never a 4xx.
+        max-retries: 2
+        initial-delay: 500ms
+        multiplier: 2.0
+        max-delay: 5s
+        jitter: 200ms
+      circuit-breaker:
+        failure-threshold: 5
+        open-duration: 30s
+    coinpaprika:
+      # Coin names and logos (coin.coin_name, coin.logo_url), which Binance does not send. Reference data only:
+      # prices, candles and pair rules stay Binance's (BR-09). After each symbol synchronisation: the coin list once
+      # (several MB, held in memory), then one call per coin still without a logo. Free API, no key. Off here and on
+      # in the dev and prod profiles, so a test never calls it.
+      enabled: false
+      base-url: https://api.coinpaprika.com/v1
+      detail-delay: 200ms
+      connect-timeout: 5s
+      # Each whole call, body included: a small one (one coin, the global figures), and a list (several MB).
+      read-timeout: 15s
+      body-timeout: 120s
+      # A coin CoinPaprika had nothing more for (no match, nothing to add) is tried again after this long. Under the
+      # daily sync cycle, so a sync that ends a little earlier than the day before still retries it.
+      retry-unmatched-after: 23h
+      # The most calls in any hour, every caller together (free plan: 60, then a 402 and an hour's block).
+      calls-per-hour: 55
+      # Kept for the market's cap, the supplies and the coin list: logos stop while only these remain.
+      reserved-calls: 10
+      # Binance symbol -> CoinPaprika id where the ticker alone picks the wrong coin. CoinPaprika lists Toncoin as
+      # GRAM, so TON would match TonToken (checked 2026-11-17). Cross outranks Harmony under ONE and MeMusic outranks
+      # Momentum under MMT (checked 2026-11-21).
+      overrides:
+        TON: toncoin-the-open-network
+        ONE: one-harmony
+        MMT: mmt-momentum
+    coin-list:
+      # SCR-09: the market list of coins is rebuilt in the background and requests read the last one built. Off here
+      # and in calibration, on in the dev and prod profiles; without the job a request rebuilds a list older than
+      # refresh-interval.
+      enabled: false
+      refresh-interval: 60s
+    fear-greed:
+      # The Crypto Fear & Greed Index of the market list, once an hour (published daily). Free, no key. Off here and
+      # on in the dev and prod profiles, so a test never calls it.
+      enabled: false
+      base-url: https://api.alternative.me
+      connect-timeout: 5s
+      read-timeout: 10s
+    sync:
+      # NSF-01: at start-up and daily at 00:05 UTC. Off here and on in the dev and prod profiles, so that a
+      # test context, which runs without a profile, never schedules a call to the real exchange.
+      enabled: false
+      cron: "0 5 0 * * *"
+      zone: UTC
+      # Symbols the synchronisation may create (INACTIVE) if missing. Empty until the demo pair list (Q-05)
+      # is decided; until then only pairs an administrator registered are updated.
+      seed-symbols: []
+    backfill:
+      # NSF-02: after each symbol synchronisation and hourly, one minute past the hour. Off here, on in the
+      # dev and prod profiles, for the reason sync is (a test context never calls the exchange).
+      enabled: false
+      cron: "0 1 * * * *"
+      zone: UTC
+      # At most this share of a venue's per-minute weight; NSF-01 and the other jobs keep the rest.
+      budget-share-percent: 50
+      # D-41: how far back a series with no candle starts (BR-08 stores 15m, 1h, 4h, 1d only).
+      depth:
+        fifteen-minutes: 60d
+        one-hour: 180d
+        four-hours: 730d
+        one-day: 1000d
+      # The cheapest page per candle at the weights measured 2026-09-24 (TECHNICAL_DESIGN 7.1.1).
+      page-size:
+        spot: 1000
+        futures: 500
+      # A-33: at start-up, holes inside the stored series of the last 7 days are found and filled.
+      gap-scan-window: 7d
+    api:
+      # UC-09: every market data request is bounded in points and in time. SCR-10 draws 500 closed candles; the
+      # 5-minute futures metrics of SCR-11 are 2,016 points per series over seven days.
+      default-candles: 500
+      max-candles: 1000
+      default-metrics-range: 1d
+      max-metrics-range: 7d
+    cache:
+      # T-022: the latest prices in Redis (TD 5.6): px:{market}:{symbol}, 5 minutes to live. Written by a flush that
+      # never runs on the stream thread; off here, on in dev and prod, so a test context schedules nothing.
+      enabled: false
+      ttl: 5m
+      flush-interval: 250ms
+    hub:
+      # T-022: the STOMP market topics (TD 9): ticker at most once a second per destination, overview every 2 s.
+      enabled: false
+      update-interval: 1s
+      overview-interval: 2s
+      # TR-03: the trades and depth of the trading screen, pushed in windows of 100 ms (plan section 12.3).
+      trading-interval: 100ms
+    indicators:
+      # T-025: a series is rebuilt from its latest stored closed candles (TD 7.2: 1000, so EMA200 no longer depends on
+      # where the history starts). No schedule: the indicators follow the closed candles.
+      history-candles: 1000
+    setup-score:
+      # T-027, D-53: style presets (v2 with the component formulas v2). Each market's weights add up to 100,
+      # each 1–40; checked at start-up.
+      # SCALPING's primary timeframe is 5m; 15m is the nearest one BR-08 ingests.
+      presets:
+        SCALPING:
+          version: v2
+          timeframe: 15m
+          spot: { trend: 20, momentum: 40, volume: 25, level: 15 }
+          futures: { trend: 15, momentum: 35, volume: 20, level: 10, derivatives: 20 }
+        DAY_TRADING:
+          version: v2
+          timeframe: 1h
+          spot: { trend: 35, momentum: 30, volume: 15, level: 20 }
+          futures: { trend: 30, momentum: 25, volume: 15, level: 15, derivatives: 15 }
+        SWING:
+          version: v2
+          timeframe: 4h
+          spot: { trend: 40, momentum: 20, volume: 10, level: 30 }
+          futures: { trend: 35, momentum: 15, volume: 10, level: 25, derivatives: 15 }
+      # Component formulas v2 and the no-room cap; checked at start-up. room-cap-score stays below the lowest
+      # min-setup-score-to-alert of cryptopilot.user.risk-profiles.profiles.
+      v2:
+        funding-baseline: 0.0001
+        funding-span: 0.001
+        trend-band-sigma: 0.1
+        volume-saturation: 2.0
+        against-side-factor: 0.5
+        level-min-risk-sigma: 0.5
+        room-cap-score: 54
+        room-cap-from: 10
+        room-cap-to: 30
+    futures-metrics:
+      # NSF-04: every 5 minutes, 90 s after the 5-minute instant, the funding settlements and then the open
+      # interest and long/short account ratio of the pairs NSF-03 streams. Off here, on in the dev and prod
+      # profiles, so a test context never calls the exchange. Limits verified 2026-09-25 (TECHNICAL_DESIGN 7.1.1).
+      enabled: false
+      cron: "30 1/5 * * * *"
+      zone: UTC
+      # BR-10: the exchange keeps the latest month of history; a pair with nothing stored starts this far back.
+      depth: 30d
+      # The exchange's maximum per call.
+      page-size: 500
+      # The history endpoints allow 1000 calls per 5 minutes per IP; a run stops here and the next continues.
+      max-requests-per-run: 400
+      settlement-depth: 30d
+      # An older streamed next funding time is read from premiumIndex instead (BR-11).
+      mark-price-max-age: 2m
+    health:
+      # D-159: trading on a market is paused while its exchange data is lost, and reopens once the engines have
+      # replayed what was missed. Off here, so a test context closes a market only through maintenance; on in the dev
+      # and prod profiles, with the streams.
+      enabled: false
+      reconnecting-after: 10s
+      pause-after: 30s
+      stable-before-recover: 15s
+      # An outage shorter than this writes no notice; maintenance is announced at once.
+      notify-after: 2m
+      # A recovery running longer than this is told to the administrators; trading stays closed.
+      recovery-timeout: 15m
+      # D-159: the engines replay an incident's data at most this far back; a market whose data was lost longer stays
+      # recovering until an administrator reopens it.
+      max-outage-replay: 7d
+      # E5: while at most this share of a market's pairs have silent connections, the market stays open and only
+      # those pairs are named lost; more pauses it.
+      pause-ratio: 0.5
+    test-tools:
+      # RF-07 price replay and RF-12 stream fault switch (BM04 section 9), under /api/v1/admin/market: an
+      # administrator drives a pair along a scripted path from market/replay, or cuts a market's streams for a while.
+      # Off here and in prod; on in the dev profile and the demo one (staging only, DemoEnvironmentGuard).
+      enabled: false
+    fallback:
+      # D-159: display-only reference prices while a market's exchange data is lost, from OKX's public API (no key),
+      # labelled with their source; they never fill, trigger, liquidate or charge anything and are never stored
+      # (BR-09). Read only while a market is paused or recovering. Off here, on in the dev and prod profiles.
+      enabled: false
+      base-url: https://www.okx.com
+      poll-interval: 3s
+      # A reference price further than this fraction from the exchange's last price is flagged on the banner.
+      divergence: 0.05
+    stream:
+      # NSF-03: the public market streams of the enabled pairs. Off here, on in the dev and prod profiles, so a
+      # test context never connects to the exchange. Hosts verified 2026-09-24 (TECHNICAL_DESIGN 7.1.1): futures
+      # klines and mark prices are served under the /market route only; the unrouted host sends them no more.
+      enabled: false
+      spot-url: wss://stream.binance.com:9443
+      futures-url: wss://fstream.binance.com/market
+      # TECHNICAL_DESIGN 7.1 step 1; the exchange allows 1024 per connection.
+      max-streams-per-connection: 100
+      connect-timeout: 10s
+      # NSF-03: exponential back-off from 1 s up to 60 s, each wait shortened at random by up to 20 %.
+      reconnect:
+        initial: 1s
+        max: 60s
+        jitter-percent: 20
+      # Renewed before the exchange ends a connection at 24 hours.
+      renew-after: 23h
+      # Every connection carries a once-a-second ticker or mark price; a minute of silence is a dead connection.
+      idle-timeout: 60s
+      refresh-interval: 5m
+      snapshot-interval: 60s
+      snapshot-max-age: 2m
+      partitions: 4
+      queue-capacity: 10000
+      trading:
+        # TR-03: each Spot pair also streams @aggTrade, @bookTicker and @depth20@100ms for the paper engine and the
+        # trading screen: nine streams a pair instead of six.
+        enabled: true
+        # TR-38: each Futures pair streams them too: @aggTrade under /market, @depth20@100ms (and @bookTicker when
+        # futures-book-ticker is on) under /public, the only route that serves them (checked live 2026-10-29).
+        futures: true
+        futures-public-url: wss://fstream.binance.com/public
+        depth-levels: 20
+        # The most streams on one /public connection (two a Futures pair, so 10 pairs). Fifty pairs on one connection
+        # (thousands of messages a second) were closed by the exchange (1006) dozens of times a day (2026-11-21).
+        public-streams-per-connection: 20
+        # The Futures @bookTicker is off: BTCUSDT alone pushes about 2,000 messages (300 KB) a second, and a
+        # connection carrying it was closed (1006) every few seconds to a minute even with one pair (measured
+        # 2026-11-24). The paper engine reads the depth first; its best levels, every 100 ms, stand in.
+        futures-book-ticker: false
+        # A best bid and ask or depth older than this is not served as current (a lost stream).
+        max-age: 10s
+        # The latest trades kept per pair for the trades panel.
+        recent-trades: 50
+  user:
+    risk-profiles:
+      # T-103, BR-66, D-53: risk profiles v1, percentages of capital. No profile may exceed AGGRESSIVE; checked at
+      # start-up. The minimum setup score to alert is kept here but no feature reads it in this release.
+      profiles:
+        CONSERVATIVE:
+          risk-per-trade-percent: 0.5
+          max-futures-leverage: 3
+          max-total-open-risk-percent: 2
+          min-setup-score-to-alert: 75
+        BALANCED:
+          risk-per-trade-percent: 1
+          max-futures-leverage: 5
+          max-total-open-risk-percent: 4
+          min-setup-score-to-alert: 65
+        AGGRESSIVE:
+          risk-per-trade-percent: 2
+          max-futures-leverage: 10
+          max-total-open-risk-percent: 6
+          min-setup-score-to-alert: 55
+    profile-image:
+      # D-99: avatars and member page banners, on the community's Cloudinary account (same variables) in a folder of
+      # their own, outside the folder the post media sweep lists. All three empty: uploads are refused.
+      cloud-name: ${CLOUDINARY_CLOUD_NAME:}
+      api-key: ${CLOUDINARY_API_KEY:}
+      api-secret: ${CLOUDINARY_API_SECRET:}
+      api-base-url: https://api.cloudinary.com
+      # Every image is stored under <folder>/<owner account>/<random key>.
+      folder: cryptopilot/profiles
+      connect-timeout: 5s
+      read-timeout: 10s
+  paper:
+    futures:
+      # TR-22a, plan 8.2.1: a mark price older than this means a lost stream; its pair is MARK_STALE, where only
+      # closing and cancelling go on. An isolated position funded meanwhile counts each stale cross position at its
+      # loss less this share of its notional.
+      mark-max-age: 5s
+      stale-mark-haircut: 0.01
+      # TR-20: a conditional order with priceProtect waits while mark and last differ by more than this share.
+      trigger-protect: 0.05
+      # TR-23, plan 9.3: a cross liquidation still running after this is judged again and resumed by a safety job,
+      # which runs this often (and once at start).
+      liquidation-max-duration: 30s
+      # TR-43, plan 4.10: a margin call at this margin ratio (maintenance over margin balance), at most once per
+      # cooldown for a position or a cross account.
+      margin-call-ratio: 0.8
+      margin-call-cooldown: 30m
+      # TR-27: every position-warning-interval, a held position whose mark is within near-liquidation-percent (of the
+      # mark) of its liquidation price is warned, at most once per cooldown; one held stop-loss-grace without a stop
+      # loss is warned once.
+      near-liquidation-percent: 5
+      stop-loss-grace: 5m
+      position-warning-cooldown: 30m
+      position-warning-interval: 1m
+    account:
+      # TR-04, Q-T5: the virtual funds a paper account is opened with, granted once (reset below sets both wallets
+      # back to it). Keys in lower case, the form an environment variable binds to, so
+      # CRYPTOPILOT_PAPER_ACCOUNT_SPOTGRANT_USDT replaces usdt here instead of adding a second key. At most 8
+      # decimals; the Futures wallet holds USDT only (USDⓈ-M).
+      spot-grant:
+        usdt: 10000
+        btc: 0.1
+        eth: 1
+        bnb: 10
+      futures-grant:
+        usdt: 5000
+    # D-86, Q-T5 revised 2026-11-29: how many times a Trader may reset both demo wallets to their grants per paid
+    # period (from the last payment for a subscription), one reset of both counted once; a tier left out (FREE) may
+    # not reset.
+    reset:
+      per-period:
+        pro: 5
+        premium: 10
+    order:
+      # TR-02: the default commission of a Spot fill, used only while the system settings SPOT_MAKER_FEE and
+      # SPOT_TAKER_FEE are not stored (R1-12: the engine reads those); Binance's standard 0.1% maker and taker.
+      spot-maker-fee-rate: 0.001
+      spot-taker-fee-rate: 0.001
+    equity-snapshot:
+      # TR-13: every paper account's worth at the start of the day, the base of today's PnL and the asset chart. Off
+      # here, on in the dev and prod profiles, so a test context schedules nothing.
+      enabled: false
+      cron: "0 0 0 * * *"
+      zone: UTC
+      # PT-R02: an account with a coin that has no current price gets no snapshot; it is tried again this often,
+      # until this time of the day.
+      retry-interval: 5m
+      retry-until: "23:55"
+    funding:
+      # TR-24, plan 9.4: the funding of every open (or lately closed) paper Futures position is settled from the stored
+      # settlements; idempotent per position and settlement. Off here, on in the dev and prod profiles.
+      enabled: false
+      interval: 1m
+      lookback: 2d
+    grant-cost:
+      # PT-R13: the granted coins that had no price at the opening get their cost once they have one. Off here, on in
+      # the dev and prod profiles.
+      enabled: false
+      interval: 5m
+    pair-stop-sweep:
+      # NSF-01: the Spot paper orders a pair stop missed are looked for and cancelled this often. Off here, on in the
+      # dev and prod profiles.
+      enabled: false
+      interval: 5m
+    matching:
+      # TR-05, Q-T8: a price through a waiting LIMIT order's own always fills it. At exactly its price: QUEUE, as
+      # Binance's price-time priority, once the quantity the exchange's book showed ahead of it there is traded; CROSS
+      # never; TOUCH always.
+      limit-fill-mode: QUEUE
+      # TR-05: while a pair's market trades flow they fill orders at once; after this long without one its forming
+      # 1-minute candles fill orders again (a lost trade stream, or a pair streamed without trades).
+      trade-silence: 5s
+  alert:
+    # NSF-06, T-055: PRICE alerts evaluated on the 1-minute candle updates. Off here, on in the dev and prod
+    # profiles, so a test context starts no engine.
+    enabled: false
+    partitions: 2
+    queue-capacity: 1000
+    # SRS 3.4.4: at most one evaluation per second per pair.
+    throttle: 1s
+    # After a stream reconnects, a cross is not measured from a previous price older than this.
+    staleness: 5m
+    # How long a removed alert's version blocks a stale read of it. Must be longer than the longest read of an
+    # alert (Hikari connection-timeout plus jakarta.persistence.query.timeout), or the context does not start.
+    tombstone-ttl: 5m
+    stop-timeout: 5s
+    expiry-sweep:
+      # BR-19: alerts past their expiry become EXPIRED. Off here, on in the dev and prod profiles.
+      enabled: false
+      cron: "0 * * * * *"
+      zone: UTC
+  journal:
+    chart-image:
+      # T-049: the chart image of a trade review (SCR-21), on the community's Cloudinary account (same variables) in
+      # a folder of its own, outside the folder the post media sweep lists. All three empty: uploads are refused.
+      cloud-name: ${CLOUDINARY_CLOUD_NAME:}
+      api-key: ${CLOUDINARY_API_KEY:}
+      api-secret: ${CLOUDINARY_API_SECRET:}
+      api-base-url: https://api.cloudinary.com
+      # Every image is stored under <folder>/<owner account>/<random key>.
+      folder: cryptopilot/journal
+      connect-timeout: 5s
+      read-timeout: 10s
+  academy:
+    cover:
+      # T-114: the cover photos of Academy lessons, on the community's Cloudinary account (same variables) in a folder of
+      # their own. The admin's browser uploads with a form the backend signs. All three empty: uploads are refused and a
+      # cover keeps any https address (dev and tests).
+      cloud-name: ${CLOUDINARY_CLOUD_NAME:}
+      api-key: ${CLOUDINARY_API_KEY:}
+      api-secret: ${CLOUDINARY_API_SECRET:}
+      api-base-url: https://api.cloudinary.com
+      delivery-base-url: https://res.cloudinary.com
+      folder: cryptopilot/academy
+      # Covers are shown at 16:9; Cloudinary crops around the subject and picks the format and quality per browser.
+      transformation: c_fill,g_auto,w_1200,h_675,q_auto,f_auto
+  ai:
+    service:
+      # ADR-004: the AI Service holds the LLM key; the backend knows only where it is and the secret it expects.
+      url: ${AI_SERVICE_URL:http://localhost:7070}
+      shared-secret: ${AI_SERVICE_SHARED_SECRET:}
+      connect-timeout: 5s
+      # Above the AI Service's own 60-second limit and its one retry.
+      request-timeout: 130s
+    assistant:
+      # T-073, TECHNICAL_DESIGN 7.14: the ten most recent completed turns go with a question, each cut to 2,000
+      # characters so a long answer does not cost its tokens again with every later question.
+      history-turns: 10
+      history-turn-chars: 2000
+      # SRS 3.9.1: on failure or after 60 seconds the question becomes FAILED (MSG31) and uses no quota.
+      answer-timeout: 60s
+      sweep-enabled: true
+      sweep-interval: 15s
+  news:
+    rss:
+      # NSF-10: each feed is read with a 30-second timeout. UC-49 reads a feed once before an administrator saves it.
+      connect-timeout: 10s
+      read-timeout: 30s
+      # Sent to a source that names no agent of its own (news_source.user_agent).
+      user-agent: "CryptoPilotNewsBot/1.0"
+      max-feed-size: 5MB
+      max-redirects: 5
+      # Never true outside a test that serves its feed locally: the server must not be made to read its own network.
+      allow-private-addresses: false
+    crawl:
+      # NSF-10: every 5 minutes, the due sources only. Off here, on in the dev and prod profiles, so a test context
+      # crawls nothing.
+      enabled: false
+      period: 5m
+      initial-delay: 1m
+      # BR-48: the same normalized title published within 48 hours is the same story.
+      duplicate-title-window: 48h
+      # NSF-10: the administrators are told after this many failed crawls in a row of one source.
+      failure-notice-after: 5
+      # T-080b: "crawl now" on SCR-41 is refused this soon after the source's last crawl (MSG50).
+      manual-crawl-cooldown: 1m
+      # What outlets call each coin. The exchange names a coin after its symbol, so a headline that writes "Bitcoin"
+      # tags BTC only through this list. A name that spells a symbol is never used as a name. The coins of the 13
+      # demo pairs; a coin listed later without an entry is still tagged by its symbol.
+      coin-names:
+        BTC: [Bitcoin]
+        ETH: [Ethereum, Ether]
+        BNB: [Binance Coin]
+        SOL: [Solana]
+        XRP: [Ripple]
+        DOGE: [Dogecoin]
+        ADA: [Cardano]
+        AVAX: [Avalanche]
+        LINK: [Chainlink]
+        LTC: [Litecoin]
+        BCH: [Bitcoin Cash]
+        UNI: [Uniswap]
+        ARB: [Arbitrum]
+        USDT: [Tether]
+    summary:
+      # NSF-11: every 5 minutes, the articles without a summary, through the AI Service. Off here, on in the dev and
+      # prod profiles, so a test context sends nothing.
+      enabled: false
+      period: 5m
+      initial-delay: 2m
+      # The cost of one run: at most this many articles, the newest first.
+      max-articles-per-run: 10
+      # Older articles keep their excerpt.
+      max-age: 7d
+      # D-128: an article the model fails this many times waits for an administrator to ask again (SCR-41).
+      max-attempts: 3
+      # The provider's model, per environment. A lite model is enough to shorten an article and label its tone.
+      model: ${NEWS_SUMMARY_MODEL:gemini-3.5-flash-lite}
+      temperature: 0.2
+      # D-129: the answer carries the article written again, at most max-article-words; Vietnamese costs more tokens
+      # per word than English.
+      max-output-tokens: 8192
+      # The prompt names the language; NSF-11: at most 60 words.
+      language: ${NEWS_SUMMARY_LANGUAGE:Vietnamese}
+      max-words: 60
+      # D-127: the headline is translated too, in at most this many words.
+      max-title-words: 30
+      max-input-words: 2000
+      min-body-words: 80
+      # D-129: the article written again in the app's words, about 50-70% of the original, counted in Vietnamese syllables.
+      max-article-words: 2000
+      prompt: classpath:prompts/news-summary.txt
+
+springdoc:
+  # TECHNICAL_DESIGN 8: the OpenAPI document and Swagger UI at their standard paths; off in the prod profile.
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+  packages-to-scan: com.cryptopilot
+
+server:
+  port: 8080
+  # The client address is resolved once, by ClientAddressFilter, from cryptopilot.web.trusted-proxies. The container
+  # must not apply its own forwarded-header handling on top (R-11).
+  forward-headers-strategy: none
+  # JSON answers over 2 KB are gzipped when the client accepts it (the market list of coins carries a week of hourly
+  # closes per coin).
+  compression:
+    enabled: true
+    mime-types: application/json
+    min-response-size: 2KB
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  health:
+    redis:
+      # Redis is a cache (ADR-005): losing it costs a warm-up, never data, so it does not make the application unhealthy.
+      enabled: false
+    mail:
+      # T-057: an SMTP outage only delays mail (the outbox retries it), so it does not make the application unhealthy.
+      enabled: false
