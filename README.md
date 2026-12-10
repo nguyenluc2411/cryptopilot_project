@@ -20,7 +20,6 @@ CryptoPilot is a decision-support and paper-trading system. It does not execute 
 ```
 backend/      Maven project (one package per module, layers inside each module)
 ai-service/   AI Service
-mobile/       Flutter application
 deploy/       Docker Compose files and environment template
 tools/        Development scripts and test data generators
 ```
