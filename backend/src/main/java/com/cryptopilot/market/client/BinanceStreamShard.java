@@ -4,6 +4,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpConnectTimeoutException;
 import java.net.http.WebSocket;
+import java.nio.ByteBuffer;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -30,9 +31,10 @@ import org.slf4j.LoggerFactory;
  *       connection has opened (NSF-03).
  *   <li><b>Renewal before the 24-hour limit.</b> After {@code renewAfter} (23 h) a second connection is opened
  *       and the first is closed only once the second is up, so a planned renewal loses no message.
- *   <li><b>A silent connection is a dead one.</b> Every shard carries a once-a-second ticker or mark price, so
- *       no text for {@code idleTimeout} means a half-open connection the exchange will never close for us; it
- *       is aborted and reconnected.
+ *   <li><b>A silent connection is a dead one.</b> The exchange pings every open connection (Spot every 20 s) and
+ *       most shards also carry a once-a-second ticker or mark price, so no text and no ping for
+ *       {@code idleTimeout} means a half-open connection the exchange will never close for us; it is aborted and
+ *       reconnected.
  *   <li><b>An attempt that never answers is given up.</b> The client's own connect timeout runs on its selector
  *       thread and covers no upgrade answer, so a handshake in flight when that selector stopped, or one a host
  *       accepted and never answered, stays pending for good. An attempt unanswered for {@code connectTimeout}
@@ -41,7 +43,9 @@ import org.slf4j.LoggerFactory;
  *       thrown at once, still schedules the next attempt: the shard always has a connection, an attempt in
  *       flight or a retry scheduled.
  *   <li><b>Pings are answered.</b> The JDK {@link WebSocket} replies to every ping with a pong carrying the
- *       same payload by itself — Spot disconnects after a minute without one, futures after ten.
+ *       same payload by itself — Spot disconnects after a minute without one, futures after ten. A ping also proves
+ *       the connection open, as a message does, so a connection of thinly traded pairs that the exchange keeps
+ *       pinging is not taken for a half-open one (D-166); a half-open connection receives no ping either.
  *   <li><b>The reader is never blocked.</b> A frame is parsed and handed to the {@link Listener}, which must
  *       return at once (it queues); a malformed frame is logged and skipped, never ends the connection.
  * </ul>
@@ -76,6 +80,12 @@ public final class BinanceStreamShard implements AutoCloseable {
          *     have been missed; false for the first connection and for a planned renewal
          */
         void onConnected(BinanceStreamShard shard, boolean afterLoss);
+
+        /**
+         * The exchange pinged the connection: it is open, though it may carry no data (a thinly traded pair). The pong
+         * is sent by the JDK, not by the listener.
+         */
+        default void onPing() {}
     }
 
     private final String name;
@@ -434,6 +444,14 @@ public final class BinanceStreamShard implements AutoCloseable {
                     log.warn("NSF-03 {} skipped a malformed frame: {}", name, malformed.getMessage());
                 }
             }
+            socket.request(1);
+            return null;
+        }
+
+        @Override
+        public CompletionStage<?> onPing(WebSocket socket, ByteBuffer message) {
+            lastMessageAt = clock.instant();
+            listener.onPing();
             socket.request(1);
             return null;
         }
