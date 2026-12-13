@@ -72,6 +72,9 @@ cryptopilot:
     coinpaprika:
       # Coin names, logos and supplies and the whole market's cap (application.yml).
       enabled: true
+    binance-assets:
+      # Coin names and logos from Binance's asset list, before CoinPaprika (application.yml).
+      enabled: true
     fear-greed:
       # The Fear & Greed Index of the market list (application.yml).
       enabled: true

@@ -10,6 +10,9 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.cryptopilot.market.client.BinanceAsset;
+import com.cryptopilot.market.client.BinanceAssetClient;
+import com.cryptopilot.market.client.BinanceAssetException;
 import com.cryptopilot.market.client.CoinPaprikaClient;
 import com.cryptopilot.market.client.CoinPaprikaCoin;
 import com.cryptopilot.market.client.CoinPaprikaException;
@@ -58,6 +61,132 @@ class CoinDescriptionServiceImplTest {
     }
 
     private final CoinDescriptionServiceImpl service = service(Map.of());
+
+    private final BinanceAssetClient binance = mock(BinanceAssetClient.class);
+
+    /** Binance's asset list first, CoinPaprika for what it lacks. */
+    private final CoinDescriptionServiceImpl withBinance = new CoinDescriptionServiceImpl(
+            coins,
+            binance,
+            client,
+            new CoinPaprikaProperties(
+                    true,
+                    URI.create("https://api.coinpaprika.com/v1"),
+                    Duration.ZERO,
+                    Duration.ofSeconds(1),
+                    Duration.ofSeconds(1),
+                    Duration.ofSeconds(1),
+                    Duration.ofHours(24),
+                    Map.of()),
+            mock(PlatformTransactionManager.class),
+            clock);
+
+    /** A tokenised stock CoinPaprika does not list, and a coin it lists under another ticker: Binance names both. */
+    @Test
+    void D167_binancesListNamesEveryCoin_andCoinPaprikaIsNotRead() {
+        Coin xiaomi = Coin.fromExchange("XIAOMIB");
+        Coin ton = Coin.fromExchange("TON");
+        undescribed(xiaomi, ton);
+        when(binance.assets())
+                .thenReturn(List.of(
+                        asset("XIAOMIB", "Xiaomi Corp (bStocks) - HK 01810"),
+                        asset("TON", "Toncoin"),
+                        asset("BTC", "Bitcoin")));
+
+        assertThat(withBinance.describeCoins()).isEqualTo(2);
+
+        assertThat(xiaomi.getCoinName()).isEqualTo("Xiaomi Corp (bStocks) - HK 01810");
+        assertThat(xiaomi.getLogoUrl()).isEqualTo(binanceLogo("XIAOMIB"));
+        assertThat(ton.getCoinName()).isEqualTo("Toncoin");
+        assertThat(ton.getLogoUrl()).isEqualTo(binanceLogo("TON"));
+        verify(client, never()).coins();
+        verify(client, never()).logo(anyString());
+    }
+
+    /** A coin Binance's list lacks, or lists without a logo, is filled in by CoinPaprika; Binance's name is kept. */
+    @Test
+    void D167_whatBinancesListLacks_comesFromCoinPaprika() {
+        Coin btc = Coin.fromExchange("BTC");
+        Coin eth = Coin.fromExchange("ETH");
+        undescribed(btc, eth);
+        when(binance.assets()).thenReturn(List.of(new BinanceAsset("BTC", "Bitcoin", null)));
+        listed(
+                paprika("btc-bitcoin", "BTC", "Bitcoin (CoinPaprika)", 1, true),
+                paprika("eth-ethereum", "ETH", "Ethereum", 2, true));
+
+        assertThat(withBinance.describeCoins()).isEqualTo(2);
+
+        assertThat(btc.getCoinName()).isEqualTo("Bitcoin");
+        assertThat(btc.getLogoUrl()).isEqualTo(logoOf("btc-bitcoin"));
+        assertThat(eth.getCoinName()).isEqualTo("Ethereum");
+        assertThat(eth.getLogoUrl()).isEqualTo(logoOf("eth-ethereum"));
+    }
+
+    @Test
+    void D167_aContractInThousands_takesItsCoinsLogoFromBinance_andKeepsItsName() {
+        Coin thousand = Coin.fromExchange("1000PEPE");
+        undescribed(thousand);
+        when(binance.assets()).thenReturn(List.of(asset("PEPE", "Pepe")));
+
+        assertThat(withBinance.describeCoins()).isEqualTo(1);
+
+        assertThat(thousand.getCoinName()).isEqualTo("1000PEPE");
+        assertThat(thousand.getLogoUrl()).isEqualTo(binanceLogo("PEPE"));
+        verify(client, never()).coins();
+    }
+
+    /** While Binance's list fails, CoinPaprika alone describes, and no coin is put aside for a day. */
+    @Test
+    void D167_aFailedBinanceList_fallsBackToCoinPaprika_andPutsNothingAside() {
+        Coin btc = Coin.fromExchange("BTC");
+        Coin rare = Coin.fromExchange("RARE");
+        undescribed(btc, rare);
+        when(binance.assets()).thenThrow(new BinanceAssetException("HTTP 403", null));
+        listed(paprika("btc-bitcoin", "BTC", "Bitcoin", 1, true));
+
+        assertThat(withBinance.describeCoins()).isEqualTo(1);
+        assertThat(btc.getLogoUrl()).isEqualTo(logoOf("btc-bitcoin"));
+
+        undescribed(rare);
+        withBinance.describeCoins();
+        verify(binance, times(2)).assets();
+        verify(client, times(2)).coins();
+    }
+
+    /** A CoinPaprika outage does not lose what Binance's list gave: it is written, then the failure is thrown. */
+    @Test
+    void D167_aFailedCoinPaprikaList_stillWritesWhatBinanceGave() {
+        Coin xiaomi = Coin.fromExchange("XIAOMIB");
+        Coin rare = Coin.fromExchange("RARE");
+        undescribed(xiaomi, rare);
+        when(binance.assets()).thenReturn(List.of(asset("XIAOMIB", "Xiaomi")));
+        when(client.coins()).thenThrow(new CoinPaprikaException("down", 503, null));
+
+        assertThatThrownBy(withBinance::describeCoins).isInstanceOf(CoinPaprikaException.class);
+
+        assertThat(xiaomi.getLogoUrl()).isEqualTo(binanceLogo("XIAOMIB"));
+        verify(coins).save(xiaomi);
+    }
+
+    /** A pair brought into service: its coin, put aside by an earlier run, is tried at once rather than a day later. */
+    @Test
+    void D167_retryTried_triesACoinPutAsideAtOnce() {
+        Coin fresh = Coin.fromExchange("FRESH");
+        undescribed(fresh);
+        when(binance.assets()).thenReturn(List.of(asset("BTC", "Bitcoin")));
+        listed(paprika("btc-bitcoin", "BTC", "Bitcoin", 1, true));
+
+        assertThat(withBinance.describeCoins()).isZero();
+        assertThat(withBinance.describeCoins()).as("put aside").isZero();
+        verify(binance, times(1)).assets();
+
+        when(binance.assets()).thenReturn(List.of(asset("FRESH", "Fresh Coin")));
+        withBinance.retryTried();
+
+        assertThat(withBinance.describeCoins()).isEqualTo(1);
+        assertThat(fresh.getCoinName()).isEqualTo("Fresh Coin");
+        assertThat(fresh.getLogoUrl()).isEqualTo(binanceLogo("FRESH"));
+    }
 
     @Test
     void nothingToDescribeCallsNobody() {
@@ -309,6 +438,14 @@ class CoinDescriptionServiceImplTest {
 
     private static CoinPaprikaCoin paprika(String id, String symbol, String name, int rank, boolean active) {
         return new CoinPaprikaCoin(id, symbol, name, rank, active);
+    }
+
+    private static BinanceAsset asset(String code, String name) {
+        return new BinanceAsset(code, name, binanceLogo(code));
+    }
+
+    private static String binanceLogo(String code) {
+        return "https://bin.bnbstatic.com/image/" + code + ".png";
     }
 
     private static String logoOf(String id) {

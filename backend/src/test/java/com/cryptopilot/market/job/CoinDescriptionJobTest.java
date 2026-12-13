@@ -63,6 +63,7 @@ class CoinDescriptionJobTest {
                 .schedule(run.capture(), eq(NOW.plus(CoinDescriptionJob.SETTLE)));
         verify(future).cancel(false);
         verify(descriptions, never()).describeCoins();
+        verify(descriptions, org.mockito.Mockito.times(2)).retryTried();
 
         run.getValue().run();
         verify(descriptions).describeCoins();
@@ -97,6 +98,7 @@ class CoinDescriptionJobTest {
             TransactionSynchronizationManager.clearSynchronization();
         }
         verify(scheduler, never()).schedule(any(Runnable.class), any(Instant.class));
+        verify(descriptions, never()).retryTried();
 
         TransactionSynchronizationManager.initSynchronization();
         try {
@@ -106,6 +108,7 @@ class CoinDescriptionJobTest {
             TransactionSynchronizationManager.clearSynchronization();
         }
         verify(scheduler).schedule(any(Runnable.class), eq(NOW.plus(CoinDescriptionJob.SETTLE)));
+        verify(descriptions).retryTried();
     }
 
     /** A scheduler that refuses (shutting down) is logged, never thrown at the publisher. */
