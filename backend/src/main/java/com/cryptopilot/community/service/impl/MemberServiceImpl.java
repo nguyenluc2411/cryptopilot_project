@@ -119,6 +119,7 @@ public class MemberServiceImpl implements MemberService {
                 caller != null
                         && relations.existsBySourceUserIdAndTargetUserIdAndType(caller, memberId, RelationType.BLOCK),
                 memberId.equals(caller),
+                users.isAdministrator(memberId),
                 member.bio(),
                 member.websiteUrl(),
                 member.bannerUrl(),
