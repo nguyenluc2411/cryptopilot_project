@@ -10,12 +10,14 @@ import static org.mockito.Mockito.when;
 
 import com.cryptopilot.market.client.CoinPaprikaException;
 import com.cryptopilot.market.event.PairMarketEnabled;
+import com.cryptopilot.market.event.PairRegistered;
 import com.cryptopilot.market.event.SymbolsSynchronised;
 import com.cryptopilot.market.model.enums.MarketType;
 import com.cryptopilot.market.service.CoinDescriptionService;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ScheduledFuture;
 import org.junit.jupiter.api.Test;
@@ -109,6 +111,40 @@ class CoinDescriptionJobTest {
         }
         verify(scheduler).schedule(any(Runnable.class), eq(NOW.plus(CoinDescriptionJob.SETTLE)));
         verify(descriptions).retryTried();
+    }
+
+    /**
+     * A pair an administrator added: its coin is described once the addition commits, after the same settling, with
+     * nothing retried; a rollback schedules nothing (D-168).
+     */
+    @Test
+    void UC45_aPairAdded_describesItsCoinAfterTheCommit_andARollbackSchedulesNothing() {
+        doReturnFuture();
+        PairRegistered added = new PairRegistered(UUID.randomUUID(), "AEROUSDT", Set.of(MarketType.SPOT));
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            job.onPairRegistered(added);
+            TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+        verify(scheduler, never()).schedule(any(Runnable.class), any(Instant.class));
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            job.onPairRegistered(added);
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+        ArgumentCaptor<Runnable> run = ArgumentCaptor.forClass(Runnable.class);
+        verify(scheduler).schedule(run.capture(), eq(NOW.plus(CoinDescriptionJob.SETTLE)));
+        verify(descriptions, never()).retryTried();
+
+        run.getValue().run();
+        verify(descriptions).describeCoins();
     }
 
     /** A scheduler that refuses (shutting down) is logged, never thrown at the publisher. */

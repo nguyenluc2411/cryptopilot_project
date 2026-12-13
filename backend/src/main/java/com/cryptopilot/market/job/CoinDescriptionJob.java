@@ -2,6 +2,7 @@ package com.cryptopilot.market.job;
 
 import com.cryptopilot.market.client.CoinPaprikaException;
 import com.cryptopilot.market.event.PairMarketEnabled;
+import com.cryptopilot.market.event.PairRegistered;
 import com.cryptopilot.market.event.SymbolsSynchronised;
 import com.cryptopilot.market.service.CoinDescriptionService;
 import java.time.Clock;
@@ -25,7 +26,8 @@ import org.springframework.scheduling.TaskScheduler;
  * <p>A pair the administrator adds or turns on again (UC-45) is synchronised on its own, without that event, so a pair
  * brought into service schedules the run the same way: a batch of pairs makes one run, and a run with every coin
  * described reads nothing. It also clears the coins put aside as tried ({@link CoinDescriptionService#retryTried()}),
- * so the pair's coin is tried at once even if an earlier run found nothing for it (D-167).
+ * so the pair's coin is tried at once even if an earlier run found nothing for it (D-167). Adding a pair schedules the
+ * run too, so the coin is usually described before the pair is turned on (D-168).
  *
  * <p>Also once an hour ({@link #EVERY}), for the coins a run left without a logo because the hour's share of CoinPaprika
  * calls was spent; with every coin described, or tried within the day, such a run reads nothing.
@@ -85,6 +87,17 @@ public class CoinDescriptionJob {
             descriptions.retryTried();
             schedule(SETTLE, true);
         });
+    }
+
+    /**
+     * An administrator added a pair: its coin is described as when a pair is turned on, so the name and logo are there
+     * before it is turned on rather than {@link #SETTLE} after. A new coin has never been tried, so nothing is retried;
+     * a coin that is already described costs nothing (D-168).
+     */
+    @EventListener
+    public void onPairRegistered(PairRegistered event) {
+        // AfterCommit logs a refused schedule (shutting down); the hourly run catches up.
+        AfterCommit.run(() -> schedule(SETTLE, true));
     }
 
     /**

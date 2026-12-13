@@ -17,6 +17,7 @@ import com.cryptopilot.market.config.CandleBackfillProperties;
 import com.cryptopilot.market.event.GapDetected;
 import com.cryptopilot.market.event.MarketStreamReconnected;
 import com.cryptopilot.market.event.PairMarketEnabled;
+import com.cryptopilot.market.event.PairRegistered;
 import com.cryptopilot.market.event.SymbolsSynchronised;
 import com.cryptopilot.market.job.CandleBackfillJob.Outcome;
 import com.cryptopilot.market.model.BackfillRun;
@@ -40,6 +41,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ScheduledFuture;
 import org.junit.jupiter.api.AfterEach;
@@ -470,6 +472,59 @@ class CandleBackfillJobTest {
 
         assertThat(scheduled).singleElement().satisfies(task -> assertThat(task.at())
                 .isEqualTo(NOW.plus(CandleBackfillJob.ENABLE_SETTLE)));
+    }
+
+    /**
+     * A pair an administrator added: each market the exchange trades it on is brought up to date as for a pair turned
+     * on, and no other; nothing when the backfill is disabled (D-168).
+     */
+    @Test
+    void UC45_aPairAdded_backfillsTheMarketsTheExchangeTradesItOn_unlessDisabled() {
+        job(false)
+                .onPairRegistered(
+                        new PairRegistered(UUID.randomUUID(), "TRXUSDT", Set.of(MarketType.SPOT, MarketType.FUTURES)));
+        assertThat(scheduled).isEmpty();
+
+        job(true)
+                .onPairRegistered(
+                        new PairRegistered(UUID.randomUUID(), "TRXUSDT", Set.of(MarketType.SPOT, MarketType.FUTURES)));
+        assertThat(scheduled).hasSize(2).allSatisfy(task -> assertThat(task.at())
+                .isEqualTo(NOW.plus(CandleBackfillJob.ENABLE_SETTLE)));
+
+        scheduled.clear();
+        job(true).onPairRegistered(new PairRegistered(UUID.randomUUID(), "SHIBUSDT", Set.of(MarketType.SPOT)));
+        assertThat(scheduled).as("Spot only").hasSize(1);
+
+        scheduled.clear();
+        job(true).onPairRegistered(new PairRegistered(UUID.randomUUID(), "XYZUSDT", Set.of()));
+        assertThat(scheduled).as("traded nowhere").isEmpty();
+    }
+
+    /** Inside a transaction: the backfill of an added pair is scheduled once it commits, never when it rolls back. */
+    @Test
+    void UC45_aPairAdded_waitsForTheCommit_andARollbackSchedulesNothing() {
+        PairRegistered added = new PairRegistered(UUID.randomUUID(), "TRXUSDT", Set.of(MarketType.SPOT));
+        CandleBackfillJob job = job(true);
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            job.onPairRegistered(added);
+            assertThat(scheduled).isEmpty();
+            TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+        assertThat(scheduled).as("rolled back").isEmpty();
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            job.onPairRegistered(added);
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+        assertThat(scheduled).as("committed").hasSize(1);
     }
 
     /**
