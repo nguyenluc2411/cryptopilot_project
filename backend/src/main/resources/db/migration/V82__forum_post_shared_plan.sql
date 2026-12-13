@@ -4,7 +4,8 @@
 --
 -- The two columns are set together or not at all. A plan is shared by at most one post that is not deleted, so
 -- deleting the post lets its author share the plan again; the partial unique index also settles two shares that race.
--- Plans are never deleted, so the foreign key cannot block a delete.
+-- Plans are never deleted, so the foreign key cannot block a delete; the plain index on plan_id is the child-side
+-- index every foreign key gets, which the partial unique index (with its predicate) is not.
 --
 -- Earlier migrations are not edited.
 
@@ -16,3 +17,5 @@ ALTER TABLE forum_post
 
 CREATE UNIQUE INDEX uq_forum_post_shared_plan ON forum_post (plan_id)
     WHERE plan_id IS NOT NULL AND post_status <> 'DELETED';
+
+CREATE INDEX idx_forum_post_plan ON forum_post (plan_id);
