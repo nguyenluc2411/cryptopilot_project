@@ -4,10 +4,12 @@ import com.cryptopilot.market.MarketApi;
 import com.cryptopilot.market.TradablePair;
 import com.cryptopilot.trading.PlanContext;
 import com.cryptopilot.trading.PlanOrderTerms;
+import com.cryptopilot.trading.SharedPlan;
 import com.cryptopilot.trading.SimulatedFillLearning;
 import com.cryptopilot.trading.TradeJournal;
 import com.cryptopilot.trading.TradingPlanApi;
 import com.cryptopilot.trading.dto.response.PlanSnapshotResponse;
+import com.cryptopilot.trading.dto.response.StatusChangeResponse;
 import com.cryptopilot.trading.dto.response.TradingPlanResponse;
 import com.cryptopilot.trading.entity.TradingPlan;
 import com.cryptopilot.trading.event.PlanFilled;
@@ -20,8 +22,14 @@ import com.cryptopilot.trading.service.TradingPlanService;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
@@ -36,7 +44,7 @@ import org.springframework.transaction.annotation.Transactional;
  * ones SCR-17 shows, and keeps only what the AI Assistant may see (BR-51). Gives paper trading the terms an ACTIVE
  * plan is applied with, and sets the plan EXECUTED when that order fills (RF-33).
  *
- * <p>Rule: BR-33, BR-51; TECHNICAL_DESIGN 7.14; RF-33.
+ * <p>Rule: BR-33, BR-51; TECHNICAL_DESIGN 7.14; RF-33; D-165.
  */
 @Component
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
@@ -55,6 +63,21 @@ public class TradingPlanApiImpl implements TradingPlanApi {
     @Override
     public PlanContext planContext(UUID userId, UUID planId) {
         return of(plans.get(userId, planId));
+    }
+
+    @Override
+    public SharedPlan sharedPlan(UUID userId, UUID planId) {
+        return shared(plans.get(userId, planId));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, PlanStatus> planStatuses(Collection<UUID> planIds) {
+        if (planIds.isEmpty()) {
+            return Map.of();
+        }
+        return stored.findAllByIdIn(Set.copyOf(planIds)).stream()
+                .collect(Collectors.toUnmodifiableMap(TradingPlan::getId, TradingPlan::getStatus));
     }
 
     @Override
@@ -139,6 +162,42 @@ public class TradingPlanApiImpl implements TradingPlanApi {
                 plan.getSnapshot().positionQuantity(),
                 plan.getLeverage(),
                 plan.getMarginMode());
+    }
+
+    /**
+     * The levels and ratios of the plan SCR-17 shows, without any amount (D-165 (2)); the activation time is the first
+     * ACTIVE entry of its status history.
+     */
+    static SharedPlan shared(TradingPlanResponse plan) {
+        PlanSnapshotResponse risk = plan.snapshot();
+        Instant activatedAt = plan.statusHistory() == null
+                ? null
+                : plan.statusHistory().stream()
+                        .filter(change -> change.status() == PlanStatus.ACTIVE)
+                        .map(StatusChangeResponse::at)
+                        .filter(Objects::nonNull)
+                        .min(Comparator.naturalOrder())
+                        .orElse(null);
+        return new SharedPlan(
+                plan.id(),
+                plan.pairId(),
+                plan.market(),
+                plan.direction(),
+                plan.entryType(),
+                plan.entryPrice(),
+                plan.stopLoss(),
+                plan.takeProfit(),
+                plan.invalidationPrice(),
+                plan.riskPercent(),
+                plan.leverage(),
+                plan.marginMode(),
+                plan.analysisTimeframe(),
+                plan.setupScoreAtPlan(),
+                plan.setupScorePreset(),
+                risk == null ? null : risk.riskRewardRatio(),
+                risk == null ? null : risk.netRiskReward(),
+                plan.status(),
+                activatedAt);
     }
 
     static PlanContext of(TradingPlanResponse plan) {

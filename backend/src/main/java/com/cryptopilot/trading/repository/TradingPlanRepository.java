@@ -41,6 +41,10 @@ public interface TradingPlanRepository extends Repository<TradingPlan, UUID> {
     @Transactional(readOnly = true)
     Optional<TradingPlan> findById(UUID id);
 
+    /** The plans among {@code ids} that exist, in no particular order (D-165 (3)). */
+    @Transactional(readOnly = true)
+    List<TradingPlan> findAllByIdIn(Collection<UUID> ids);
+
     /** The plan, when it belongs to the user; another user's plan is not found (404, never 403). */
     Optional<TradingPlan> findByIdAndUserId(UUID id, UUID userId);
 
