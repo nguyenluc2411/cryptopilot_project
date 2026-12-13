@@ -75,6 +75,10 @@ public interface TradingJournalRepository extends Repository<TradingJournal, UUI
     @Transactional(readOnly = true)
     Optional<TradingJournal> findByPlanId(UUID planId);
 
+    /** The records of these plans, one per plan that filled, in no particular order (D-165 (3)). */
+    @Transactional(readOnly = true)
+    List<TradingJournal> findAllByPlanIdIn(Collection<UUID> planIds);
+
     /** The plan and position status of each record of these plans. */
     @Transactional(readOnly = true)
     @Query("select new com.cryptopilot.journal.model.PlanPosition(j.planId, j.status)"

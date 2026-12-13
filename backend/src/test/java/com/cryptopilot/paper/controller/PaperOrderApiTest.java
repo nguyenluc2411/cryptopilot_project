@@ -256,6 +256,10 @@ class PaperOrderApiTest {
                 .param(admin)
                 .update();
         String before = settingService.get("SPOT_TAKER_FEE").value();
+        // The seeded row keeps its fixed time (SeedDataTest), so the change made here is undone in full afterwards.
+        Timestamp writtenAt = sql.sql("select updated_at from system_setting where setting_key = 'SPOT_TAKER_FEE'")
+                .query(Timestamp.class)
+                .single();
         price("100");
         try {
             place(trader, market("BUY", "\"quantity\": 2")).andExpect(status().isCreated());
@@ -275,6 +279,9 @@ class PaperOrderApiTest {
             settingService.update(admin, "SPOT_TAKER_FEE", before);
             sql.sql("update system_setting set updated_by = null where updated_by = ?")
                     .param(admin)
+                    .update();
+            sql.sql("update system_setting set updated_at = ? where setting_key = 'SPOT_TAKER_FEE'")
+                    .param(writtenAt)
                     .update();
             sql.sql("delete from audit_log where user_id = ?").param(admin).update();
         }

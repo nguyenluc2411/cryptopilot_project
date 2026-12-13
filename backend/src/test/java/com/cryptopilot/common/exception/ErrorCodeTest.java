@@ -86,6 +86,8 @@ class ErrorCodeTest {
             Map.entry(ErrorCode.PAPER_RESET_LIMIT_REACHED, "MSG27 409"),
             Map.entry(ErrorCode.PAPER_RESET_NO_PAID_PERIOD, "MSG65 409"),
             Map.entry(ErrorCode.MEDIA_INVALID, "MSG32 400"),
+            Map.entry(ErrorCode.PLAN_NOT_SHAREABLE, "MSG66 409"),
+            Map.entry(ErrorCode.PLAN_ALREADY_SHARED, "MSG66 409"),
             Map.entry(ErrorCode.MEDIA_KEPT_AS_EVIDENCE, "MSG56 400"),
             Map.entry(ErrorCode.MEDIA_STORAGE_UNAVAILABLE, "MSG43 503"),
             Map.entry(ErrorCode.POST_ALREADY_REPORTED, "MSG34 409"),

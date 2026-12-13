@@ -39,6 +39,7 @@ import java.util.UUID;
  * @param createdAt when it was published
  * @param updatedAt when it was last changed, by its author or by moderation
  * @param editedAt when its author last saved an edit, or {@code null} if never; the client's "edited" label
+ * @param plan the author's plan the post shares, with its outcome now (D-165), or {@code null}
  */
 public record PostDetailResponse(
         UUID id,
@@ -65,4 +66,5 @@ public record PostDetailResponse(
         boolean mine,
         Instant createdAt,
         Instant updatedAt,
-        Instant editedAt) {}
+        Instant editedAt,
+        SharedPlanResponse plan) {}

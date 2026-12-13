@@ -6,6 +6,7 @@ import com.cryptopilot.community.dto.response.AuthorResponse;
 import com.cryptopilot.community.dto.response.MediaResponse;
 import com.cryptopilot.community.dto.response.PostDetailResponse;
 import com.cryptopilot.community.dto.response.PostSummaryResponse;
+import com.cryptopilot.community.dto.response.SharedPlanResponse;
 import com.cryptopilot.community.dto.response.StandingResponse;
 import com.cryptopilot.community.entity.ForumPost;
 import com.cryptopilot.community.entity.PostMedia;
@@ -36,10 +37,10 @@ import org.springframework.stereotype.Component;
 
 /**
  * Turns posts into what the community screens show, reading what belongs to other modules — the author's name and
- * avatar, the coin symbols — and the counts once per page rather than once per post, and checks the coin tags a form
- * names against the listed coins.
+ * avatar, the coin symbols, the outcome of shared plans — and the counts once per page rather than once per post, and
+ * checks the coin tags a form names against the listed coins.
  *
- * <p>Rule: UC-26, UC-27; SRS 3.7.1, 3.7.2; BR-07.
+ * <p>Rule: UC-26, UC-27; SRS 3.7.1, 3.7.2; BR-07; D-165.
  */
 @Component
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
@@ -53,6 +54,7 @@ public class PostAssembler {
     private final PostMediaRepository media;
     private final UserApi users;
     private final MarketApi market;
+    private final SharedPlans sharedPlans;
     private final Clock clock;
 
     /**
@@ -93,6 +95,7 @@ public class PostAssembler {
         for (PostMedia file : media.findAllByPostIdInOrderBySortOrderAsc(page.postIds())) {
             covers.putIfAbsent(file.getPostId(), media(file));
         }
+        Map<UUID, SharedPlanResponse> plans = sharedPlans.of(ordered);
         List<PostSummaryResponse> items = ordered.stream()
                 .map(post -> summary(
                         post,
@@ -100,7 +103,8 @@ public class PostAssembler {
                         standing(standings.get(post.getAuthorId())),
                         coins(tags.getOrDefault(post.getId(), Set.of()), symbols),
                         covers.get(post.getId()),
-                        engagement.getOrDefault(post.getId(), PostEngagement.NONE)))
+                        engagement.getOrDefault(post.getId(), PostEngagement.NONE),
+                        plans.get(post.getId())))
                 .toList();
         return new PageResponse<>(items, request.getPageNumber() + 1, request.getPageSize(), page.total());
     }
@@ -139,7 +143,8 @@ public class PostAssembler {
                 post.getAuthorId().equals(caller),
                 post.getCreatedAt(),
                 post.getUpdatedAt(),
-                post.getEditedAt());
+                post.getEditedAt(),
+                sharedPlans.of(List.of(post)).get(post.getId()));
     }
 
     private PostSummaryResponse summary(
@@ -148,7 +153,8 @@ public class PostAssembler {
             StandingResponse standing,
             List<String> coins,
             MediaResponse cover,
-            PostEngagement counts) {
+            PostEngagement counts,
+            SharedPlanResponse plan) {
         return new PostSummaryResponse(
                 post.getId(),
                 author(post.getAuthorId(), author),
@@ -173,7 +179,8 @@ public class PostAssembler {
                 counts.savedByCaller(),
                 post.getCreatedAt(),
                 post.getUpdatedAt(),
-                post.getEditedAt());
+                post.getEditedAt(),
+                plan);
     }
 
     private Map<UUID, AuthorCard> authors(Collection<UUID> userIds) {

@@ -4,15 +4,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.cryptopilot.journal.JournalApi;
 import com.cryptopilot.journal.PerformanceDigest;
+import com.cryptopilot.journal.PlanOutcome;
 import com.cryptopilot.journal.TradeRow;
 import com.cryptopilot.market.MarketTestData;
 import com.cryptopilot.support.TestcontainersConfig;
+import com.cryptopilot.trading.model.enums.CloseReason;
+import com.cryptopilot.trading.model.enums.PositionStatus;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,7 +30,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  * The digest the AI Assistant reads (T-074, D-111): the dashboard's default trades, as aggregates, through the real
  * statement.
  *
- * <p>Rule: BR-42, BR-51, BR-70; D-111.
+ * <p>Rule: BR-42, BR-51, BR-70; D-111, D-165.
  */
 @SpringBootTest
 @Import(TestcontainersConfig.class)
@@ -120,6 +124,42 @@ class JournalApiImplTest {
         assertThat(digest.winRate()).isNull();
         assertThat(digest.averageRealizedR()).isNull();
         assertThat(digest.averageMaeR()).isNull();
+    }
+
+    @Test
+    void D165_planOutcomes_giveEachFilledPlansTrade_withItsNetResultInR() {
+        UUID closedPlan = plan(trader);
+        UUID closed = TradeRow.closed(trader, pair, exit)
+                .simulated(closedPlan)
+                .stop("90")
+                .risk("10")
+                .amounts("20", "1")
+                .funding("-3")
+                .reason("TAKE_PROFIT")
+                .insert(sql);
+        sql.sql("update trading_journal set stop_widened = true, level_change_count = 2 where journal_id = ?")
+                .param(closed)
+                .update();
+        UUID openPlan = plan(trader);
+        TradeRow.open(trader, pair, exit).simulated(openPlan).risk("10").insert(sql);
+        UUID neverFilled = plan(account());
+
+        Map<UUID, PlanOutcome> outcomes = journal.planOutcomes(List.of(closedPlan, openPlan, neverFilled));
+
+        assertThat(outcomes).containsOnlyKeys(closedPlan, openPlan);
+        PlanOutcome done = outcomes.get(closedPlan);
+        assertThat(done.status()).isEqualTo(PositionStatus.CLOSED);
+        assertThat(done.closeReason()).isEqualTo(CloseReason.TAKE_PROFIT);
+        assertThat(done.realizedR()).as("(20 − 1 − 3) / 10").isEqualByComparingTo("1.6");
+        assertThat(done.stopWidened()).isTrue();
+        assertThat(done.levelChangeCount()).isEqualTo(2);
+        assertThat(done.exitTime()).isNotNull();
+        PlanOutcome open = outcomes.get(openPlan);
+        assertThat(open.status()).isEqualTo(PositionStatus.OPEN);
+        assertThat(open.closeReason()).isNull();
+        assertThat(open.realizedR()).isNull();
+        assertThat(open.exitTime()).isNull();
+        assertThat(journal.planOutcomes(List.of())).isEmpty();
     }
 
     private UUID plan(UUID owner) {
