@@ -30,7 +30,12 @@ import org.springframework.stereotype.Component;
  * {@link #silentSymbols} once silent {@code pauseAfter}; more than that share silent reads as the market silent, which
  * the monitor pauses. Messages of no registered connection, as the public book streams, count for none of them.
  *
- * <p>Rule: NSF-03; D-159.
+ * <p>A pair's connection is silent only when the exchange has sent it nothing at all, not even a ping ({@link #heard}):
+ * a thinly traded pair can go minutes without a trade, a ticker or a candle change, and its connection, still pinged
+ * by the exchange, is open, not lost (D-166). The market's own signals count data only, so a feed that stops sending
+ * data while it still answers pings is paused as before.
+ *
+ * <p>Rule: NSF-03; D-159, D-166.
  */
 @Component
 public class MarketLiveness {
@@ -72,7 +77,7 @@ public class MarketLiveness {
                         name,
                         same != null && same.symbols().equals(symbols)
                                 ? same
-                                : new Connection(List.copyOf(symbols), new Run(now)));
+                                : new Connection(List.copyOf(symbols), new Run(now), new Run(now)));
             }
         });
         Map<MarketType, Map<String, Connection>> next = new EnumMap<>(connections);
@@ -94,6 +99,21 @@ public class MarketLiveness {
         Connection found = registered(market).get(connection);
         if (found != null) {
             found.run().record(at, breakAfter);
+            found.heard().record(at, breakAfter);
+        }
+    }
+
+    /**
+     * The exchange pinged the named price connection at {@code at}: it is open, though it may carry no data. Counts only
+     * for {@link #silentSymbols}, never for the market's own signals; nothing for an unregistered connection.
+     */
+    public void heard(MarketType market, String connection, Instant at) {
+        if (connection == null) {
+            return;
+        }
+        Connection found = registered(market).get(connection);
+        if (found != null) {
+            found.heard().record(at, breakAfter);
         }
     }
 
@@ -133,12 +153,12 @@ public class MarketLiveness {
         return enough(flowing, total(registered)).run().liveSince();
     }
 
-    /** The symbols of the market's connections silent at least {@code pauseAfter}. */
+    /** The symbols of the market's connections that have sent nothing, data or ping, for at least {@code pauseAfter}. */
     public List<String> silentSymbols(MarketType market) {
         Instant now = clock.instant();
         List<String> silent = new ArrayList<>();
         for (Connection connection : registered(market).values()) {
-            if (Duration.between(connection.run().lastLiveAt(), now).compareTo(pauseAfter) >= 0) {
+            if (Duration.between(connection.heard().lastLiveAt(), now).compareTo(pauseAfter) >= 0) {
                 silent.addAll(connection.symbols());
             }
         }
@@ -180,8 +200,11 @@ public class MarketLiveness {
         return sum;
     }
 
-    /** A price connection of a market: the symbols it streams and its run of live data. */
-    private record Connection(List<String> symbols, Run run) {}
+    /**
+     * A price connection of a market: the symbols it streams, its run of live data, and when the exchange last sent it
+     * anything, data or ping.
+     */
+    private record Connection(List<String> symbols, Run run, Run heard) {}
 
     private static final class Run {
 

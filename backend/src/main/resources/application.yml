@@ -298,6 +298,15 @@ cryptopilot:
         TON: toncoin-the-open-network
         ONE: one-harmony
         MMT: mmt-momentum
+    binance-assets:
+      # D-167: Binance's public asset list, the names and logos of every asset the exchange lists (tokenised stocks and
+      # new listings included), read before CoinPaprika in the same job, which fills in what it lacks. One GET of about
+      # a megabyte per run; no key. Not part of the documented market data API, so an unreadable answer falls back to
+      # CoinPaprika alone. Off here and on in the dev and prod profiles, with CoinPaprika's switch.
+      enabled: false
+      base-url: https://www.binance.com
+      connect-timeout: 5s
+      read-timeout: 60s
     coin-list:
       # SCR-09: the market list of coins is rebuilt in the background and requests read the last one built. Off here
       # and in calibration, on in the dev and prod profiles; without the job a request rebuilds a list older than

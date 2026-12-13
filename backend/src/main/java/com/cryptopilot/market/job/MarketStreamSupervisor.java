@@ -524,6 +524,13 @@ public class MarketStreamSupervisor {
             deliver(target, message);
         }
 
+        @Override
+        public void onPing() {
+            // D-166: a ping proves the connection open, so its quiet pairs are not named lost; the market's own
+            // signals still wait for data.
+            liveness.heard(market, connection, clock.instant());
+        }
+
         /** Routes one message of a pair this router carries, wherever it came from. */
         private void deliver(StreamTarget target, StreamMessage message) {
             if (message instanceof KlineMessage kline && kline.interval() == MarketInterval.ONE_MINUTE) {
