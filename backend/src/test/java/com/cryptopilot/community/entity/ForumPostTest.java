@@ -148,4 +148,34 @@ class ForumPostTest {
         assertThatThrownBy(() -> post.revise("Title", "Text", null, List.of()))
                 .isInstanceOf(IllegalStateException.class);
     }
+
+    @Test
+    void D165_aTradersNewPost_sharesOnePlan_once() {
+        ForumPost post = ForumPost.publish(UUID.randomUUID(), "Plan of the day", "text", MarketType.SPOT, Set.of());
+        UUID plan = UUID.randomUUID();
+
+        post.sharePlan(plan, "{\"version\":1}");
+
+        assertThat(post.getPlanId()).isEqualTo(plan);
+        assertThat(post.getPlanSnapshot()).isEqualTo("{\"version\":1}");
+        assertThatThrownBy(() -> post.sharePlan(UUID.randomUUID(), "{}")).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void D165_anAnnouncement_sharesNoPlan() {
+        ForumPost post = ForumPost.announce(
+                UUID.randomUUID(), OfficialCategory.ANNOUNCEMENT, "Maintenance", "text", null, Set.of());
+
+        assertThatThrownBy(() -> post.sharePlan(UUID.randomUUID(), "{}")).isInstanceOf(IllegalStateException.class);
+        assertThat(post.getPlanId()).isNull();
+    }
+
+    @Test
+    void D165_aStoredPost_cannotShareAPlanLater() {
+        ForumPost post = ForumPost.publish(UUID.randomUUID(), "Old post", "text", null, Set.of());
+        ReflectionTestUtils.setField(post, "createdAt", Instant.now());
+
+        assertThatThrownBy(() -> post.sharePlan(UUID.randomUUID(), "{}")).isInstanceOf(IllegalStateException.class);
+        assertThat(post.getPlanSnapshot()).isNull();
+    }
 }

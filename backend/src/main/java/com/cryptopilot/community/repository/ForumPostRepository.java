@@ -1,6 +1,7 @@
 package com.cryptopilot.community.repository;
 
 import com.cryptopilot.community.entity.ForumPost;
+import com.cryptopilot.community.model.enums.PostStatus;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -28,6 +29,10 @@ public interface ForumPostRepository extends Repository<ForumPost, UUID> {
     /** The author's post with this key, or empty when there is none or another account wrote it. */
     @Transactional(readOnly = true)
     Optional<ForumPost> findByIdAndAuthorId(UUID postId, UUID authorId);
+
+    /** Whether a post in another status than {@code status} shares the plan (D-165 (4)). */
+    @Transactional(readOnly = true)
+    boolean existsByPlanIdAndStatusNot(UUID planId, PostStatus status);
 
     /** The official post with this key, or empty (UC-44). */
     @Transactional(readOnly = true)

@@ -516,6 +516,18 @@ public enum ErrorCode {
     POST_ALREADY_REPORTED(HttpStatus.CONFLICT, "MSG34"),
 
     /**
+     * A DRAFT plan cannot be shared in a post: nothing about it is fixed yet (D-165 (4)). MSG66 (A-69). 409: the
+     * request is valid and the plan's status refuses it.
+     */
+    PLAN_NOT_SHAREABLE(HttpStatus.CONFLICT, "MSG66"),
+
+    /**
+     * The plan is already shared in a post that is not deleted; one plan has at most one such post (D-165 (4)), also
+     * when two shares race. MSG66 (A-69). 409: an earlier post conflicts with the request.
+     */
+    PLAN_ALREADY_SHARED(HttpStatus.CONFLICT, "MSG66"),
+
+    /**
      * A Trader cannot report their own post (BR-46); the client offers no Report on it. Borrows MSG43 (A-38): SRS 5.3
      * has no message for it. 409: the request is valid and the post's author refuses it.
      */
