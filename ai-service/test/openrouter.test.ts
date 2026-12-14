@@ -63,7 +63,7 @@ describe("OpenRouterProvider", () => {
         { role: "user", content: "And 72?" },
       ],
       temperature: 0.3,
-      max_tokens: 800,
+      max_tokens: 1600,
       reasoning: { effort: "low", exclude: true },
     });
   });

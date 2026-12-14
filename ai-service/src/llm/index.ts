@@ -14,15 +14,16 @@ export function createProvider(env: Env, fetchFn: typeof fetch = fetch, warn?: W
 
 /**
  * The assistant's provider (NSF-16): the same model provider on its own keys, or on the shared keys when none is set.
- * With an OpenRouter key the two stand behind each other: the free keys answer first and OpenRouter, which is paid,
- * only when they fail; OPENROUTER_FIRST turns that around. Each is then called once, so both fit inside the budget.
+ * With an OpenRouter key the paid models answer and the free keys are the last resort, when OpenRouter is down or its
+ * credit is used up; OPENROUTER_FIRST=false asks the free keys first. The first of the two is not retried, so the
+ * second has time left; the deadline of the question ends the last one.
  */
 export function createChatProvider(env: Env, fetchFn: typeof fetch = fetch, warn?: Warn): ChatProvider {
   const apiKeys = env.LLM_CHAT_API_KEY ?? env.LLM_API_KEY;
   if (env.OPENROUTER_API_KEY === undefined) {
     return build(env, apiKeys, env.LLM_CHAT_TIMEOUT_MS, true, fetchFn, warn);
   }
-  const free = build(env, apiKeys, env.LLM_CHAT_TIMEOUT_MS, false, fetchFn, warn);
+  const free = build(env, apiKeys, env.LLM_CHAT_TIMEOUT_MS, env.OPENROUTER_FIRST, fetchFn, warn);
   const paid = new OpenRouterProvider({
     apiKey: env.OPENROUTER_API_KEY,
     models: env.OPENROUTER_CHAT_MODELS,

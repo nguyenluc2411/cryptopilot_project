@@ -2,6 +2,12 @@ import { LlmError, type ChatProvider, type ChatRequest, type GenerateResult } fr
 
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 
+/**
+ * The backend's output limit is sized in Gemini tokens. Claude counts about twice as many for the same Vietnamese text
+ * and its reasoning comes out of the same limit, so at the plain limit its answers stopped in mid-sentence.
+ */
+const OUTPUT_HEADROOM = 2;
+
 export interface OpenRouterOptions {
   apiKey: string;
   /** Tried in this order by OpenRouter itself, within one call: the next model answers when the one before fails. */
@@ -26,8 +32,8 @@ interface OpenRouterResponse {
 }
 
 /**
- * OpenRouter over its OpenAI-style REST API (`/chat/completions`): the assistant's paid provider, beside the free
- * Gemini keys.
+ * OpenRouter over its OpenAI-style REST API (`/chat/completions`): the assistant's paid provider, with the
+ * free Gemini keys behind it.
  *
  * The model of the request is not used: it names a Gemini model as Google spells it, while this provider has its own
  * list (`models`), spelled as OpenRouter does. There is no retry here, since OpenRouter already moves to the next host
@@ -56,7 +62,7 @@ export class OpenRouterProvider implements ChatProvider {
         ...request.turns.map((turn) => ({ role: turn.role, content: turn.text })),
       ],
       temperature: request.temperature,
-      max_tokens: request.maxOutputTokens,
+      max_tokens: request.maxOutputTokens * OUTPUT_HEADROOM,
       reasoning: { effort: "low", exclude: true },
     };
   }

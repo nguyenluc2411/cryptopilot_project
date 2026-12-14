@@ -48,19 +48,19 @@ describe("environment", () => {
     expect(loadEnv({ ...VALID, OPENROUTER_API_KEY: " " })).toMatchObject({
       OPENROUTER_API_KEY: undefined,
       OPENROUTER_CHAT_MODELS: ["google/gemini-3.5-flash-lite", "anthropic/claude-haiku-5.5"],
-      OPENROUTER_FIRST: false,
+      OPENROUTER_FIRST: true,
     });
     expect(
       loadEnv({
         ...VALID,
         OPENROUTER_API_KEY: " or-key ",
         OPENROUTER_CHAT_MODELS: " anthropic/claude-haiku-5.5, google/gemini-3.5-flash-lite",
-        OPENROUTER_FIRST: "true",
+        OPENROUTER_FIRST: "false",
       }),
     ).toMatchObject({
       OPENROUTER_API_KEY: "or-key",
       OPENROUTER_CHAT_MODELS: ["anthropic/claude-haiku-5.5", "google/gemini-3.5-flash-lite"],
-      OPENROUTER_FIRST: true,
+      OPENROUTER_FIRST: false,
     });
     expect(() => loadEnv({ ...VALID, OPENROUTER_CHAT_MODELS: " , " })).toThrow(/needs at least one model/);
   });
@@ -124,7 +124,7 @@ describe("wiring", () => {
     expect(keys).toEqual(["chat-a", "key-a", "key-a"]);
   });
 
-  it("NSF16 with an OpenRouter key the free keys are asked first and OpenRouter after them, or the other way round", async () => {
+  it("NSF16 with an OpenRouter key OpenRouter is asked first and the free keys last, or the other way round", async () => {
     const asked = async (extra: Record<string, string>) => {
       const hosts: string[] = [];
       const fetchFn = (async (input: string | URL | Request) => {
@@ -146,15 +146,15 @@ describe("wiring", () => {
     };
     const gemini = "generativelanguage.googleapis.com";
 
-    // One call each: the Gemini retry is off, so both fit inside the budget of a question.
-    expect(await asked({ OPENROUTER_API_KEY: "or-key" })).toEqual({
+    // Gemini is retried only as the last resort; asked first, it leaves the time to OpenRouter.
+    expect(await asked({ OPENROUTER_API_KEY: "or-key", OPENROUTER_FIRST: "false" })).toEqual({
       name: "gemini+openrouter",
       hosts: [gemini, "openrouter.ai"],
       warnings: 1,
     });
-    expect(await asked({ OPENROUTER_API_KEY: "or-key", OPENROUTER_FIRST: "true" })).toEqual({
+    expect(await asked({ OPENROUTER_API_KEY: "or-key" })).toEqual({
       name: "openrouter+gemini",
-      hosts: ["openrouter.ai", gemini],
+      hosts: ["openrouter.ai", gemini, gemini],
       warnings: 1,
     });
   });

@@ -24,7 +24,7 @@ const app = buildApp({
   logger: { level: "info", redact: [`req.headers["${SECRET_HEADER}"]`, "req.headers.authorization"] },
 });
 if (env.OPENROUTER_API_KEY === undefined) {
-  app.log.info("OPENROUTER_API_KEY is not set: the assistant has no second provider when Gemini fails");
+  app.log.info("OPENROUTER_API_KEY is not set: the assistant has the Gemini keys only");
 }
 if (env.LLM_CHAT_API_KEY === undefined) {
   app.log.warn("LLM_CHAT_API_KEY is not set: the assistant shares the news summary keys and their quota");

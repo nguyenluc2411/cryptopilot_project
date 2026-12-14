@@ -47,7 +47,7 @@ export const EnvSchema = z.object({
   LLM_CHAT_TIMEOUT_MS: z.coerce.number().int().positive().default(25_000),
   /** How long a question may take here, queue included, when the backend does not say; the backend waits 60 s. */
   LLM_CHAT_BUDGET_MS: z.coerce.number().int().positive().default(60_000),
-  /** The assistant's second provider, paid per question; blank, the assistant has the Gemini keys only. */
+  /** The assistant's paid provider; blank, the assistant has the Gemini keys only. */
   OPENROUTER_API_KEY: z.preprocess(
     (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
     z.string().trim().optional(),
@@ -62,8 +62,8 @@ export const EnvSchema = z.object({
         .array(z.enum(PAID_CHAT_MODELS, `only ${PAID_CHAT_MODELS.join(" and ")} are allowed`))
         .min(1, "needs at least one model"),
     ),
-  /** True asks OpenRouter before the free keys: steadier and faster, and every question is paid. */
-  OPENROUTER_FIRST: z.stringbool().default(false),
+  /** True: OpenRouter answers and the free Gemini keys are the last resort. False: the free keys are asked first. */
+  OPENROUTER_FIRST: z.stringbool().default(true),
 });
 
 export type Env = z.infer<typeof EnvSchema>;
