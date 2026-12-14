@@ -65,6 +65,12 @@ describe("POST /v1/chat", () => {
     });
   });
 
+  it("NSF16 names the model that answered when it is not the one asked for", async () => {
+    const response = await post(answering({ ...ANSWER, model: "anthropic/claude-haiku-5.5" } as typeof ANSWER), BODY);
+
+    expect(response.json()).toEqual({ ...ANSWER, model: "anthropic/claude-haiku-5.5" });
+  });
+
   it("NSF16 sends the history oldest first, then the question with its context fenced as data", async () => {
     const chat = answering();
 

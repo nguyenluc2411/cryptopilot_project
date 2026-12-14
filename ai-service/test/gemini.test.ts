@@ -123,6 +123,44 @@ describe("GeminiProvider", () => {
     expect(calls).toHaveLength(2);
   });
 
+  it.each([
+    ["deleted", 401, "ACCESS_TOKEN_TYPE_UNSUPPORTED"],
+    ["out of prepaid credit", 402, undefined],
+    ["blocked", 403, "CONSUMER_SUSPENDED"],
+    ["not valid, of the older kind", 400, "API_KEY_INVALID"],
+  ])("NSF11 moves to the next key when one is %s, and keeps using the key that worked", async (_case, code, why) => {
+    const refused = status(code, { error: { message: "bad key", ...(why ? { details: [{ reason: why }] } : {}) } });
+    const { fetch, calls } = scriptedFetch([refused, answer("{}"), answer("{}")]);
+    const warnings: string[] = [];
+    const gemini = provider(fetch, { warn: (message) => void warnings.push(message) });
+
+    await gemini.generateJson(REQUEST);
+    await gemini.generateJson(REQUEST);
+
+    expect(calls.map((call) => headerOf(call, "x-goog-api-key"))).toEqual(["key-one", "key-two", "key-two"]);
+    expect(warnings).toEqual([
+      `Gemini key 1 of 2 (...-one) was refused, replace it: Gemini refused the key (HTTP ${code}): bad key`,
+    ]);
+    expect(warnings[0]).not.toContain("key-one");
+  });
+
+  it("NSF11 is refused for good only once every key was refused", async () => {
+    const { fetch, calls } = scriptedFetch([status(401), status(401)]);
+
+    await expect(provider(fetch).generateJson(REQUEST)).rejects.toMatchObject({ kind: "REJECTED", retryable: false });
+    expect(calls).toHaveLength(2);
+  });
+
+  it.each([
+    [429, 401],
+    [401, 429],
+  ])("NSF11 stays retryable when one key is rate limited and the other refused (%i, %i)", async (first, second) => {
+    const { fetch, calls } = scriptedFetch([status(first), status(second)]);
+
+    await expect(provider(fetch).generateJson(REQUEST)).rejects.toMatchObject({ kind: "RATE_LIMITED", retryable: true });
+    expect(calls).toHaveLength(2);
+  });
+
   it("NSF11 retries a server error once, then gives up", async () => {
     const recovered = scriptedFetch([status(503), answer("{}")]);
     await expect(provider(recovered.fetch).generateJson(REQUEST)).resolves.toMatchObject({ text: "{}" });
@@ -153,7 +191,7 @@ describe("GeminiProvider", () => {
   });
 
   it("NSF11 a refusal without a readable reason still says so", async () => {
-    const { fetch } = scriptedFetch([new Response("<html>", { status: 403 })]);
+    const { fetch } = scriptedFetch([new Response("<html>", { status: 403 }), new Response("<html>", { status: 403 })]);
 
     await expect(provider(fetch).generateJson(REQUEST)).rejects.toThrow("no message");
   });
@@ -258,6 +296,9 @@ describe("GeminiProvider", () => {
 
     await expect(provider(fetch).generateText(CHAT)).resolves.toMatchObject({ text: "ok" });
     expect(calls.map((call) => headerOf(call, "x-goog-api-key"))).toEqual(["key-one", "key-two", "key-two"]);
+
+    const deleted = scriptedFetch([status(401), answer("ok")]);
+    await expect(provider(deleted.fetch).generateText(CHAT)).resolves.toMatchObject({ text: "ok" });
 
     const blocked = scriptedFetch([new Response(JSON.stringify({ candidates: [{ finishReason: "SAFETY" }] }))]);
     await expect(provider(blocked.fetch).generateText(CHAT)).rejects.toMatchObject({ kind: "BAD_RESPONSE" });

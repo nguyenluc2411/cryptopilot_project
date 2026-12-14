@@ -4,12 +4,18 @@ import { createLimiter } from "./limiter/limiter.js";
 import { createChatProvider, createProvider } from "./llm/index.js";
 
 const env = loadEnv();
+const chatKeys = env.LLM_CHAT_API_KEY === undefined ? "LLM_API_KEY" : "LLM_CHAT_API_KEY";
+// The message names the provider; the field names where its Gemini keys are set, as a key is told by its last characters.
+const warnOf =
+  (geminiKeys: string) =>
+  (message: string): void =>
+    app.log.warn({ geminiKeys }, message);
 const app = buildApp({
   sharedSecret: env.AI_SERVICE_SHARED_SECRET,
-  provider: createProvider(env),
+  provider: createProvider(env, fetch, warnOf("LLM_API_KEY")),
   limiter: createLimiter({ requestsPerMinute: env.LLM_REQUESTS_PER_MINUTE, maxConcurrent: env.LLM_MAX_CONCURRENT }),
   chat: {
-    provider: createChatProvider(env),
+    provider: createChatProvider(env, fetch, warnOf(chatKeys)),
     limiter: createLimiter({
       requestsPerMinute: env.LLM_CHAT_REQUESTS_PER_MINUTE,
       maxConcurrent: env.LLM_CHAT_MAX_CONCURRENT,
@@ -18,6 +24,9 @@ const app = buildApp({
   },
   logger: { level: "info", redact: [`req.headers["${SECRET_HEADER}"]`, "req.headers.authorization"] },
 });
+if (env.OPENROUTER_API_KEY === undefined) {
+  app.log.info("OPENROUTER_API_KEY is not set: the assistant has the Gemini keys only");
+}
 if (env.LLM_CHAT_API_KEY === undefined) {
   app.log.warn("LLM_CHAT_API_KEY is not set: the assistant shares the news summary keys and their quota");
 }

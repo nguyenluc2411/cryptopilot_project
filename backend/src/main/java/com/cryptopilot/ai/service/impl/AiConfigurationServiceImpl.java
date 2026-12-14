@@ -4,12 +4,14 @@ import com.cryptopilot.admin.AdminApi;
 import com.cryptopilot.admin.AuditEntry;
 import com.cryptopilot.admin.model.enums.AuditAction;
 import com.cryptopilot.admin.model.enums.AuditedEntity;
+import com.cryptopilot.ai.config.AiAssistantProperties;
 import com.cryptopilot.ai.dto.request.AiConfigurationRequest;
 import com.cryptopilot.ai.dto.response.AiConfigurationResponse;
 import com.cryptopilot.ai.entity.AiConfiguration;
 import com.cryptopilot.ai.model.AiConfigurationSettings;
 import com.cryptopilot.ai.repository.AiConfigurationRepository;
 import com.cryptopilot.ai.service.AiConfigurationService;
+import com.cryptopilot.common.exception.FieldValidationException;
 import com.cryptopilot.common.exception.ResourceNotFoundException;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,6 +28,9 @@ import org.springframework.transaction.annotation.Transactional;
  * previous version off before the new one on, so {@code uq_ai_configuration_active} always holds, and both changes
  * commit together. Each change is written to the audit trail with its values.
  *
+ * <p>Only the configured models can be saved or activated, so a version cannot name a model the AI Service would not
+ * ask for, or an old one the provider has closed.
+ *
  * <p>Rule: UC-50; BR-57; NSF-18; SRS 3.11.7.
  */
 @Service
@@ -34,6 +39,7 @@ public class AiConfigurationServiceImpl implements AiConfigurationService {
 
     private final AiConfigurationRepository configurations;
     private final AdminApi admin;
+    private final AiAssistantProperties properties;
 
     @Override
     public List<AiConfigurationResponse> list() {
@@ -51,6 +57,7 @@ public class AiConfigurationServiceImpl implements AiConfigurationService {
                 request.temperature(),
                 request.maxOutputTokens(),
                 request.disclaimer().strip());
+        requireOffered(settings.modelName());
         AiConfiguration configuration = configurations.saveAndFlush(AiConfiguration.create(settings, adminId));
         admin.audit(new AuditEntry(
                 adminId,
@@ -71,6 +78,7 @@ public class AiConfigurationServiceImpl implements AiConfigurationService {
         if (target.isActive()) {
             return response(target);
         }
+        requireOffered(target.getModelName());
         Optional<AiConfiguration> previous = configurations.findByActiveTrue();
         previous.ifPresent(old -> {
             old.deactivate(adminId);
@@ -90,6 +98,13 @@ public class AiConfigurationServiceImpl implements AiConfigurationService {
                 before,
                 Map.of("active", true)));
         return response(saved);
+    }
+
+    private void requireOffered(String modelName) {
+        if (!properties.models().contains(modelName)) {
+            throw new FieldValidationException(
+                    "the model " + modelName + " is not one of " + properties.models(), Map.of("modelName", "MSG15"));
+        }
     }
 
     private static Map<String, Object> values(AiConfigurationSettings settings) {

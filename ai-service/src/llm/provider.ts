@@ -14,6 +14,8 @@ export interface GenerateResult {
   inputTokens: number;
   /** Visible and reasoning tokens together: both are billed as output. */
   outputTokens: number;
+  /** The model that answered, when it may be another than the one asked for. */
+  model?: string;
 }
 
 /** One turn of a conversation; the assistant's turns are the model's earlier answers. */
@@ -34,11 +36,15 @@ export interface ChatRequest {
   signal?: AbortSignal;
 }
 
-/** A language model behind one API. A new provider is a new implementation; nothing else changes. */
-export interface LlmProvider {
+/** What the assistant needs of a provider: a free-text answer to a conversation. */
+export interface ChatProvider {
   readonly name: string;
-  generateJson(request: GenerateRequest): Promise<GenerateResult>;
   generateText(request: ChatRequest): Promise<GenerateResult>;
+}
+
+/** A language model behind one API. A new provider is a new implementation; nothing else changes. */
+export interface LlmProvider extends ChatProvider {
+  generateJson(request: GenerateRequest): Promise<GenerateResult>;
 }
 
 /** Why a call failed, as the route turns it into a status the backend can act on. */
