@@ -20,6 +20,7 @@ import com.cryptopilot.market.MarketTestData;
 import com.cryptopilot.market.client.BinanceRestClient;
 import com.cryptopilot.market.client.ExchangeSymbol;
 import com.cryptopilot.market.event.PairMarketEnabled;
+import com.cryptopilot.market.event.PairRegistered;
 import com.cryptopilot.market.job.CandleBackfillJob;
 import com.cryptopilot.market.job.MarketStreamSupervisor;
 import com.cryptopilot.market.model.enums.MarketType;
@@ -514,6 +515,39 @@ class PairAdminApiTest {
         as(admin, post(PAIRS), "{\"symbol\": \"" + base + "XYZ\"}")
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("PAIR_NOT_TRADING"));
+    }
+
+    /**
+     * An added pair is announced once, with the markets the exchange trades it on, so its candles and its coin's logo are
+     * read before it is turned on; an addition that is refused announces nothing (D-168).
+     */
+    @Test
+    void UC45_anAddedPair_isAnnouncedOnceWithItsMarkets_andARefusedOneIsNot() throws Exception {
+        String symbol = base + "USDT";
+        String spotOnly = base + "SUSDT";
+        removeAfter.add(base + "S");
+        when(exchange.spotExchangeInfo()).thenReturn(List.of(listed(symbol, null), listed(spotOnly, null)));
+        when(exchange.futuresExchangeInfo()).thenReturn(List.of(listed(symbol, "PERPETUAL")));
+
+        as(admin, post(PAIRS), "{\"symbol\": \"" + symbol + "\"}").andExpect(status().isCreated());
+        assertThat(events.stream(PairRegistered.class)).singleElement().satisfies(event -> {
+            assertThat(event.symbol()).isEqualTo(symbol);
+            assertThat(event.markets()).containsExactlyInAnyOrder(MarketType.SPOT, MarketType.FUTURES);
+        });
+        // The backfill hears it; it acts after the commit, on the scheduler (CandleBackfillJobTest).
+        verify(backfill, timeout(5_000)).onPairRegistered(any(PairRegistered.class));
+
+        events.clear();
+        as(admin, post(PAIRS), "{\"symbol\": \"" + spotOnly + "\"}").andExpect(status().isCreated());
+        assertThat(events.stream(PairRegistered.class)).singleElement().satisfies(event -> assertThat(event.markets())
+                .containsExactly(MarketType.SPOT));
+
+        events.clear();
+        as(admin, post(PAIRS), "{\"symbol\": \"" + symbol + "\"}")
+                .andExpect(jsonPath("$.code").value("PAIR_ALREADY_REGISTERED"));
+        as(admin, post(PAIRS), "{\"symbol\": \"" + base + "XYZ\"}")
+                .andExpect(jsonPath("$.code").value("PAIR_NOT_TRADING"));
+        assertThat(events.stream(PairRegistered.class)).isEmpty();
     }
 
     /**

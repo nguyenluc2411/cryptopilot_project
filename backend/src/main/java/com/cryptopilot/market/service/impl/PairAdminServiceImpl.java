@@ -24,6 +24,7 @@ import com.cryptopilot.market.dto.response.LeverageBracketsResponse;
 import com.cryptopilot.market.entity.Coin;
 import com.cryptopilot.market.entity.CryptoPair;
 import com.cryptopilot.market.event.PairMarketEnabled;
+import com.cryptopilot.market.event.PairRegistered;
 import com.cryptopilot.market.model.ExchangeListing;
 import com.cryptopilot.market.model.enums.BracketTemplate;
 import com.cryptopilot.market.model.enums.ExchangeStatus;
@@ -40,6 +41,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -165,7 +167,8 @@ public class PairAdminServiceImpl implements PairAdminService {
     /**
      * Creates the pair from the exchange information, places it last and audits it, in the caller's transaction: the
      * pair never exists without its place and its CREATED audit row (BR-57). The exchange is read before, so no
-     * transaction waits on it.
+     * transaction waits on it. The pair is announced with {@link PairRegistered}, so its candles and its coin's logo are
+     * read while the administrator configures it, not once it is turned on (D-168).
      */
     private AdminPairResponse created(
             UUID adminId, String wanted, List<ExchangeSymbol> spot, List<ExchangeSymbol> futures, Instant now) {
@@ -187,7 +190,20 @@ public class PairAdminServiceImpl implements PairAdminService {
                 pair.getId(),
                 null,
                 values(pair)));
+        // Its listeners act after commit, off this thread: a registration that rolls back prepares nothing (D-168).
+        events.publishEvent(new PairRegistered(pair.getId(), pair.getSymbol(), tradedOn(pair)));
         return responses(List.of(pair)).getFirst();
+    }
+
+    /** The markets the exchange trades the pair on, as the synchronisation just recorded. */
+    private static EnumSet<MarketType> tradedOn(CryptoPair pair) {
+        EnumSet<MarketType> markets = EnumSet.noneOf(MarketType.class);
+        for (MarketType market : MarketType.values()) {
+            if (pair.exchangeStatus(market) == ExchangeStatus.TRADING) {
+                markets.add(market);
+            }
+        }
+        return markets;
     }
 
     @Override
