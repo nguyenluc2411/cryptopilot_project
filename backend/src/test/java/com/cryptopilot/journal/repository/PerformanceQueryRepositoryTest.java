@@ -3,15 +3,20 @@ package com.cryptopilot.journal.repository;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.cryptopilot.journal.TradeRow;
+import com.cryptopilot.journal.model.AfterLossFigures;
 import com.cryptopilot.journal.model.EquityPoint;
+import com.cryptopilot.journal.model.InsightEdge;
 import com.cryptopilot.journal.model.InsightGroup;
 import com.cryptopilot.journal.model.InsightLeak;
+import com.cryptopilot.journal.model.LessonTradePage;
 import com.cryptopilot.journal.model.PerformanceCounts;
 import com.cryptopilot.journal.model.PerformanceDetail;
 import com.cryptopilot.journal.model.PerformanceFilter;
 import com.cryptopilot.journal.model.PerformanceGroup;
 import com.cryptopilot.journal.model.PerformanceInsightFigures;
+import com.cryptopilot.journal.model.enums.InsightDimension;
 import com.cryptopilot.journal.model.enums.PerformanceBreach;
+import com.cryptopilot.journal.model.enums.PerformanceLessonCode;
 import com.cryptopilot.journal.model.enums.PerformanceMarket;
 import com.cryptopilot.journal.model.enums.PerformanceSource;
 import com.cryptopilot.market.MarketTestData;
@@ -29,13 +34,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /**
  * The statistics of UC-25 on fixed datasets over the real schema, every expected value computed by hand: BR-42, the
  * net P/L of D-97 and the worked examples of TECHNICAL_DESIGN 7.8.
  *
- * <p>Rule: UC-25; BR-38, BR-41, BR-42, BR-69, BR-70; D-97, D-111, D-124, D-169.
+ * <p>Rule: UC-25; BR-38, BR-41, BR-42, BR-69, BR-70; D-97, D-111, D-124, D-169, D-172.
  */
 @SpringBootTest
 @Import(TestcontainersConfig.class)
@@ -606,7 +612,7 @@ class PerformanceQueryRepositoryTest {
                 .insert(sql);
         closed(5).amounts("-8", "0").reason("MANUAL").insert(sql);
 
-        PerformanceInsightFigures figures = statistics.insights(all(), new BigDecimal("0.1"));
+        PerformanceInsightFigures figures = statistics.insights(all(), new BigDecimal("0.1"), 60);
 
         assertGroup(figures.all(), 6, 2, 4, "-17", 5, "-0.36");
         assertThat(figures.all().winRate()).isEqualByComparingTo("0.33333333");
@@ -641,7 +647,7 @@ class PerformanceQueryRepositoryTest {
                 .reason("TAKE_PROFIT")
                 .insert(sql);
 
-        PerformanceInsightFigures figures = statistics.insights(all(), new BigDecimal("0.1"));
+        PerformanceInsightFigures figures = statistics.insights(all(), new BigDecimal("0.1"), 60);
 
         assertThat(figures.breaches().get(PerformanceBreach.LATE_ENTRY).trades())
                 .isZero();
@@ -666,7 +672,7 @@ class PerformanceQueryRepositoryTest {
                 .reason("LIQUIDATION")
                 .insert(sql);
 
-        PerformanceInsightFigures figures = statistics.insights(all(), new BigDecimal("0.1"));
+        PerformanceInsightFigures figures = statistics.insights(all(), new BigDecimal("0.1"), 60);
 
         assertLeak(figures.lateEntry(), 0, "0", "0");
         assertLeak(figures.lossBeyondStop(), 1, "10", "2");
@@ -675,12 +681,164 @@ class PerformanceQueryRepositoryTest {
 
     @Test
     void D169_noTrades_giveZerosAndNoMeans() {
-        PerformanceInsightFigures figures = statistics.insights(all(), new BigDecimal("0.1"));
+        PerformanceInsightFigures figures = statistics.insights(all(), new BigDecimal("0.1"), 60);
 
         assertGroup(figures.all(), 0, 0, 0, "0", 0, null);
         assertThat(figures.averageWinR()).isNull();
         assertLeak(figures.givebackBeforeManualClose(), 0, "0", "0");
         assertThat(figures.breaches()).containsOnlyKeys(PerformanceBreach.values());
+    }
+
+    /**
+     * A loss L exits at T; B enters 30 minutes later with a risk of 10 and wins 1R; C enters 3 hours later and loses
+     * 1R. With a window of 60 minutes only B is soon after a loss: L and C are the others (−1R each, risk 5).
+     */
+    @Test
+    void D172_tradesEnteredSoonAfterALoss_areComparedWithTheOthers() {
+        Instant t = T0.plusSeconds(24L * 3600);
+        UUID loss = TradeRow.closed(trader, btc, t.minusSeconds(3600), t)
+                .amounts("-5", "0")
+                .stop("95")
+                .insert(sql);
+        UUID soon = TradeRow.closed(trader, btc, t.plusSeconds(30 * 60), t.plusSeconds(90 * 60))
+                .amounts("10", "0")
+                .stop("95")
+                .risk("10")
+                .insert(sql);
+        TradeRow.closed(trader, eth, t.plusSeconds(3 * 3600), t.plusSeconds(4 * 3600))
+                .amounts("-5", "0")
+                .stop("95")
+                .insert(sql);
+
+        AfterLossFigures afterLoss =
+                statistics.insights(all(), new BigDecimal("0.1"), 60).afterLoss();
+
+        assertGroup(afterLoss.soonAfterLoss(), 1, 1, 0, "10", 1, "1");
+        assertGroup(afterLoss.otherTrades(), 2, 0, 2, "-10", 2, "-1");
+        assertThat(afterLoss.averageRiskAfterLoss()).isEqualByComparingTo("10");
+        assertThat(afterLoss.averageRiskOtherwise()).isEqualByComparingTo("5");
+        assertThat(statistics
+                        .lessonTrades(
+                                all(),
+                                PerformanceLessonCode.AFTER_LOSS,
+                                new BigDecimal("0.1"),
+                                60,
+                                null,
+                                PageRequest.of(0, 20))
+                        .journalIds())
+                .containsExactly(soon)
+                .doesNotContain(loss);
+        // A window of 5 minutes leaves B out.
+        assertThat(statistics
+                        .insights(all(), new BigDecimal("0.1"), 5)
+                        .afterLoss()
+                        .soonAfterLoss()
+                        .trades())
+                .isZero();
+    }
+
+    /** Scores 35, 65, 85 and none; timeframes 1h, 4h, 15m and none; three entries at 14:00 UTC+7, one at 05:00. */
+    @Test
+    void D172_edgeGroups_splitByScoreBandDirectionTimeframeAndHour() {
+        closed(0)
+                .setupScores("65", "60")
+                .timeframe("4h")
+                .amounts("10", "0")
+                .stop("95")
+                .insert(sql);
+        closed(1)
+                .setupScores("85", "80")
+                .timeframe("15m")
+                .amounts("-5", "0")
+                .stop("95")
+                .insert(sql);
+        closed(2)
+                .setupScores("35", "30")
+                .timeframe("1h")
+                .futures("SHORT")
+                .stop("105")
+                .amounts("5", "0")
+                .insert(sql);
+        Instant exit = T0.plusSeconds(3 * 24L * 3600);
+        TradeRow.closed(trader, btc, exit.minusSeconds(10 * 3600), exit)
+                .amounts("-5", "0")
+                .stop("95")
+                .insert(sql);
+
+        assertThat(keys(InsightDimension.SETUP_SCORE)).containsExactly("0-39", "60-79", "80-100");
+        assertThat(keys(InsightDimension.TIMEFRAME)).containsExactly("15m", "1h", "4h");
+        assertThat(keys(InsightDimension.DIRECTION)).containsExactly("LONG", "SHORT");
+        assertThat(keys(InsightDimension.HOUR)).containsExactly("04-08", "12-16");
+        List<InsightEdge> hours = statistics.edges(all(), InsightDimension.HOUR, "Asia/Ho_Chi_Minh");
+        assertGroup(hours.get(1).figures(), 3, 2, 1, "10", 3, "0.66666667");
+        InsightEdge band = statistics
+                .edges(all(), InsightDimension.SETUP_SCORE, "Asia/Ho_Chi_Minh")
+                .get(1);
+        assertGroup(band.figures(), 1, 1, 0, "10", 1, "2");
+    }
+
+    /** Two late entries with R and one late entry without a stop loss; a page of one, the latest exit first. */
+    @Test
+    void D172_theTradesOfALesson_areListedAsTheInsightsCountThem() {
+        UUID first = closed(0)
+                .plannedEntry("100")
+                .deviation("0.3")
+                .stop("95")
+                .amounts("-5", "0")
+                .insert(sql);
+        UUID second = closed(1)
+                .plannedEntry("100")
+                .deviation("0.4")
+                .stop("95")
+                .amounts("-5", "0")
+                .insert(sql);
+        UUID noStop = closed(2)
+                .plannedEntry("100")
+                .deviation("0.5")
+                .amounts("-8", "0")
+                .insert(sql);
+
+        LessonTradePage page = statistics.lessonTrades(
+                all(), PerformanceLessonCode.LATE_ENTRY, new BigDecimal("0.1"), 60, null, PageRequest.of(0, 1));
+
+        assertThat(page.total()).isEqualTo(2);
+        assertThat(page.journalIds()).containsExactly(second);
+        assertThat(statistics
+                        .lessonTrades(
+                                all(),
+                                PerformanceLessonCode.LATE_ENTRY,
+                                new BigDecimal("0.1"),
+                                60,
+                                null,
+                                PageRequest.of(1, 1))
+                        .journalIds())
+                .containsExactly(first);
+        assertThat(statistics
+                        .lessonTrades(
+                                all(),
+                                PerformanceLessonCode.NO_STOP_LOSS,
+                                new BigDecimal("0.1"),
+                                60,
+                                -1,
+                                PageRequest.of(0, 20))
+                        .journalIds())
+                .containsExactly(noStop);
+        assertThat(statistics
+                        .lessonTrades(
+                                all(),
+                                PerformanceLessonCode.NO_STOP_LOSS,
+                                new BigDecimal("0.1"),
+                                60,
+                                1,
+                                PageRequest.of(0, 20))
+                        .total())
+                .isZero();
+    }
+
+    private List<String> keys(InsightDimension dimension) {
+        return statistics.edges(all(), dimension, "Asia/Ho_Chi_Minh").stream()
+                .map(InsightEdge::key)
+                .toList();
     }
 
     private static void assertGroup(

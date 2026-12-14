@@ -77,10 +77,11 @@ class SeedDataTest {
      * BR-70), V33 the two resend limits (BR-65), V34 the fee share threshold of HIGH_FEE_SHARE (BR-29, D-116); V11
      * seeds the five packages; V39 the Academy's 8 topics, 21 lessons and 64 glossary terms (T-114); V62 the first active
      * AI Assistant configuration (T-073), V66 and V70 a newer version each (D-146, T-074); V67 the switches of the two
-     * payment gateways (D-147); V83 the two thresholds of the performance insights (D-169).
+     * payment gateways (D-147); V83 the two thresholds of the performance insights (D-169); V85 the after-loss window
+     * (D-172).
      */
     private static final Map<String, Integer> SEEDED_ROW_COUNTS = Map.of(
-            "system_setting", 24,
+            "system_setting", 25,
             "trading_strategy", 3,
             "user_account", 1,
             "user_profile", 1,
@@ -130,7 +131,7 @@ class SeedDataTest {
 
     @ParameterizedTest(name = "{0} holds {1} seeded rows")
     @CsvSource({
-        "system_setting, 24",
+        "system_setting, 25",
         "trading_strategy, 3",
         "user_account, 1",
         "user_profile, 1",
@@ -457,6 +458,12 @@ class SeedDataTest {
         assertThat(settingValue("PERFORMANCE_LESSON_MIN_TRADES")).isEqualTo("5");
     }
 
+    /** D-172: how soon after a loss an entry counts, seeded with the approved 60 minutes. */
+    @Test
+    void D172_theAfterLossWindow_isSeededWithTheApprovedDefault() {
+        assertThat(settingValue("PERFORMANCE_AFTER_LOSS_MINUTES")).isEqualTo("60");
+    }
+
     @Test
     void everySeededSetting_carriesAValueItsDeclaredTypeParses() {
         List<Map<String, Object>> settings = jdbc.sql(
@@ -464,7 +471,7 @@ class SeedDataTest {
                 .query()
                 .listOfRows();
 
-        assertThat(settings).hasSize(24).allSatisfy(setting -> {
+        assertThat(settings).hasSize(25).allSatisfy(setting -> {
             String key = (String) setting.get("setting_key");
             String value = (String) setting.get("setting_value");
             switch ((String) setting.get("value_type")) {

@@ -67,6 +67,10 @@ public interface TradingJournalRepository extends Repository<TradingJournal, UUI
             int resultSign,
             Pageable page);
 
+    /** The user's records of these ids, in no particular order (D-172). */
+    @Transactional(readOnly = true)
+    List<TradingJournal> findAllByUserIdAndIdIn(UUID userId, Collection<UUID> ids);
+
     /** The user's record, or nothing when it is another Trader's, so a foreign id is not confirmed (SCR-21). */
     @Transactional(readOnly = true)
     Optional<TradingJournal> findByIdAndUserId(UUID id, UUID userId);

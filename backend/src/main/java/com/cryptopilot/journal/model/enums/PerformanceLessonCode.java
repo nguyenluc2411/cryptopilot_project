@@ -19,5 +19,8 @@ public enum PerformanceLessonCode {
     MANUAL_CLOSE,
 
     /** Losing trades lost more than their planned risk. */
-    LOSS_BEYOND_STOP
+    LOSS_BEYOND_STOP,
+
+    /** Trades entered soon after a loss did worse than the baseline (D-172). */
+    AFTER_LOSS
 }

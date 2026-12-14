@@ -5,17 +5,22 @@ import com.cryptopilot.billing.EntitlementApi;
 import com.cryptopilot.billing.model.enums.Feature;
 import com.cryptopilot.journal.dto.request.PerformanceFilterRequest;
 import com.cryptopilot.journal.dto.response.EquityPointResponse;
+import com.cryptopilot.journal.dto.response.InsightAfterLossResponse;
 import com.cryptopilot.journal.dto.response.InsightBreachResponse;
 import com.cryptopilot.journal.dto.response.InsightDisciplineResponse;
+import com.cryptopilot.journal.dto.response.InsightEdgeResponse;
+import com.cryptopilot.journal.dto.response.InsightEdgesResponse;
 import com.cryptopilot.journal.dto.response.InsightGroupResponse;
 import com.cryptopilot.journal.dto.response.InsightLeakResponse;
 import com.cryptopilot.journal.dto.response.InsightLeaksResponse;
 import com.cryptopilot.journal.dto.response.InsightLessonResponse;
+import com.cryptopilot.journal.dto.response.InsightPreviousResponse;
 import com.cryptopilot.journal.dto.response.InsightVerdictResponse;
 import com.cryptopilot.journal.dto.response.PerformanceAdvancedResponse;
 import com.cryptopilot.journal.dto.response.PerformanceBreakdownResponse;
 import com.cryptopilot.journal.dto.response.PerformanceInsightsResponse;
 import com.cryptopilot.journal.dto.response.PerformanceSummaryResponse;
+import com.cryptopilot.journal.model.AfterLossFigures;
 import com.cryptopilot.journal.model.InsightGroup;
 import com.cryptopilot.journal.model.InsightLeak;
 import com.cryptopilot.journal.model.PerformanceCounts;
@@ -25,6 +30,7 @@ import com.cryptopilot.journal.model.PerformanceGroup;
 import com.cryptopilot.journal.model.PerformanceInsightFigures;
 import com.cryptopilot.journal.model.PerformanceLesson;
 import com.cryptopilot.journal.model.TradePeriod;
+import com.cryptopilot.journal.model.enums.InsightDimension;
 import com.cryptopilot.journal.model.enums.PerformanceBreach;
 import com.cryptopilot.journal.model.enums.PerformanceMarket;
 import com.cryptopilot.journal.model.enums.PerformanceSource;
@@ -33,9 +39,13 @@ import com.cryptopilot.journal.service.PerformanceService;
 import com.cryptopilot.market.MarketApi;
 import com.cryptopilot.market.PairListing;
 import com.cryptopilot.trading.StrategyCatalog;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -50,7 +60,7 @@ import org.springframework.stereotype.Service;
  * Answers SCR-23: resolves the period with {@link TradePeriods}, applies the plan gate at request time and names the
  * groups; the figures come from SQL. A period without {@code from} starts at the first trade.
  *
- * <p>Rule: SRS 3.6.3; UC-25; BR-41, BR-42, BR-62, BR-69; CR-08; D-58, D-59, D-169.
+ * <p>Rule: SRS 3.6.3; UC-25; BR-41, BR-42, BR-62, BR-69; CR-08; D-58, D-59, D-169, D-172.
  */
 @Service
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
@@ -64,6 +74,12 @@ public class PerformanceServiceImpl implements PerformanceService {
     static final String MIN_TRADES = "PERFORMANCE_MIN_TRADES";
 
     static final String LESSON_MIN_TRADES = "PERFORMANCE_LESSON_MIN_TRADES";
+
+    /** How soon after a loss an entry counts as made after it (D-172). */
+    static final String AFTER_LOSS_MINUTES = "PERFORMANCE_AFTER_LOSS_MINUTES";
+
+    /** The scale of the risk ratio after a loss, that of the statistics. */
+    private static final int RATIO_SCALE = 8;
 
     /** The lessons a plan without ADVANCED_PERFORMANCE sees (D-169 (4)). */
     private static final int FREE_LESSONS = 1;
@@ -126,7 +142,9 @@ public class PerformanceServiceImpl implements PerformanceService {
     private PerformanceInsightsResponse insights(UUID userId, PerformanceFilterRequest request, boolean full) {
         TradePeriod period = TradePeriods.resolve(request.from(), request.to(), clock);
         PerformanceFilter filter = filter(userId, request, period);
-        PerformanceInsightFigures figures = statistics.insights(filter, settings.decimal(LATE_ENTRY_R));
+        BigDecimal lateEntryR = settings.decimal(LATE_ENTRY_R);
+        int afterLossMinutes = settings.integer(AFTER_LOSS_MINUTES);
+        PerformanceInsightFigures figures = statistics.insights(filter, lateEntryR, afterLossMinutes);
         int minTrades = settings.integer(MIN_TRADES);
         int lessonMinTrades = settings.integer(LESSON_MIN_TRADES);
         List<InsightLessonResponse> lessons = PerformanceLessons.draw(figures, lessonMinTrades).stream()
@@ -144,10 +162,71 @@ public class PerformanceServiceImpl implements PerformanceService {
                     null,
                     shown,
                     lessonMinTrades,
-                    lessons.size() - shown.size());
+                    lessons.size() - shown.size(),
+                    null,
+                    null,
+                    null);
         }
         return new PerformanceInsightsResponse(
-                period.from(), period.to(), verdict, leaks(figures), discipline(figures), lessons, lessonMinTrades, 0);
+                period.from(),
+                period.to(),
+                verdict,
+                leaks(figures),
+                discipline(figures),
+                lessons,
+                lessonMinTrades,
+                0,
+                previous(userId, request, period, lateEntryR, afterLossMinutes, minTrades),
+                afterLoss(figures.afterLoss(), afterLossMinutes),
+                edges(filter));
+    }
+
+    /**
+     * The verdict of the period of the same length that ends where {@code period} starts, or {@code null} when the
+     * period has no start (D-169 (1)).
+     */
+    private InsightPreviousResponse previous(
+            UUID userId,
+            PerformanceFilterRequest request,
+            TradePeriod period,
+            BigDecimal lateEntryR,
+            int afterLossMinutes,
+            int minTrades) {
+        if (period.from() == null) {
+            return null;
+        }
+        LocalDate from = period.from().minusDays(ChronoUnit.DAYS.between(period.from(), period.to()));
+        TradePeriod before = TradePeriods.resolve(from, period.from(), clock);
+        PerformanceInsightFigures figures =
+                statistics.insights(filter(userId, request, before), lateEntryR, afterLossMinutes);
+        return new InsightPreviousResponse(before.from(), before.to(), verdict(figures, minTrades));
+    }
+
+    private InsightEdgesResponse edges(PerformanceFilter filter) {
+        Map<InsightDimension, List<InsightEdgeResponse>> edges = new EnumMap<>(InsightDimension.class);
+        for (InsightDimension dimension : InsightDimension.values()) {
+            edges.put(
+                    dimension,
+                    statistics.edges(filter, dimension, TradePeriods.ZONE_NAME).stream()
+                            .map(edge -> new InsightEdgeResponse(edge.key(), group(edge.figures())))
+                            .toList());
+        }
+        return new InsightEdgesResponse(
+                edges.get(InsightDimension.SETUP_SCORE),
+                edges.get(InsightDimension.DIRECTION),
+                edges.get(InsightDimension.TIMEFRAME),
+                edges.get(InsightDimension.HOUR));
+    }
+
+    /** The after-loss comparison; the ratio is {@code null} when either mean is missing or the second is 0. */
+    static InsightAfterLossResponse afterLoss(AfterLossFigures figures, int windowMinutes) {
+        BigDecimal after = figures.averageRiskAfterLoss();
+        BigDecimal otherwise = figures.averageRiskOtherwise();
+        BigDecimal ratio = after == null || otherwise == null || otherwise.signum() == 0
+                ? null
+                : after.divide(otherwise, RATIO_SCALE, RoundingMode.HALF_UP);
+        return new InsightAfterLossResponse(
+                windowMinutes, group(figures.soonAfterLoss()), group(figures.otherTrades()), after, otherwise, ratio);
     }
 
     @Override

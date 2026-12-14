@@ -390,7 +390,10 @@ class PerformanceApiTest {
                 .andExpect(jsonPath("$.lessons[0].code").value("NO_STOP_LOSS"))
                 .andExpect(jsonPath("$.lessons[0].impactAmount").value("15.00000000"))
                 .andExpect(jsonPath("$.lessonsHidden").value(1))
-                .andExpect(jsonPath("$.lessonMinTrades").value(5));
+                .andExpect(jsonPath("$.lessonMinTrades").value(5))
+                .andExpect(jsonPath("$.previous").value(nullValue()))
+                .andExpect(jsonPath("$.afterLoss").value(nullValue()))
+                .andExpect(jsonPath("$.edges").value(nullValue()));
     }
 
     @ParameterizedTest
@@ -413,7 +416,55 @@ class PerformanceApiTest {
                 .andExpect(jsonPath("$.lessons[1].code").value("MANUAL_CLOSE"))
                 .andExpect(jsonPath("$.lessons[1].baseline").value("BREAKEVEN"))
                 .andExpect(jsonPath("$.lessons[1].impactAmount").value("10.00000000"))
-                .andExpect(jsonPath("$.lessonsHidden").value(0));
+                .andExpect(jsonPath("$.lessonsHidden").value(0))
+                .andExpect(jsonPath("$.previous").value(nullValue()))
+                .andExpect(jsonPath("$.afterLoss.windowMinutes").value(60))
+                .andExpect(jsonPath("$.afterLoss.soonAfterLoss.trades").value(0))
+                .andExpect(jsonPath("$.afterLoss.otherTrades.trades").value(10))
+                .andExpect(jsonPath("$.afterLoss.riskRatio").value(nullValue()))
+                .andExpect(jsonPath("$.edges.direction.length()").value(1))
+                .andExpect(jsonPath("$.edges.direction[0].key").value("LONG"))
+                .andExpect(jsonPath("$.edges.direction[0].figures.trades").value(10))
+                .andExpect(jsonPath("$.edges.setupScore.length()").value(0))
+                .andExpect(jsonPath("$.edges.timeframe.length()").value(0))
+                .andExpect(jsonPath("$.edges.hour.length()").value(1));
+    }
+
+    /** Asked for 2026-09-21 to 2026-09-30 (9 days), the previous period is 2026-09-12 to 2026-09-21. */
+    @Test
+    void D169_aPeriodWithAStart_getsTheVerdictOfThePeriodBefore() throws Exception {
+        UUID paid = subscribed(PlanTier.PRO);
+        offPlanTrades(paid);
+
+        as(paid, BASE + "/insights?source=ALL&from=2026-09-21&to=2026-09-30")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.verdict.trades").value(0))
+                .andExpect(jsonPath("$.previous.from").value("2026-09-12"))
+                .andExpect(jsonPath("$.previous.to").value("2026-09-21"))
+                .andExpect(jsonPath("$.previous.verdict.trades").value(10))
+                .andExpect(jsonPath("$.previous.verdict.expectancyR").value("-0.40000000"));
+    }
+
+    /** The journal list of a lesson: the five manual closes with R, the five without a stop loss; never an open one. */
+    @Test
+    void D172_theJournalList_filtersTheTradesOfALesson() throws Exception {
+        UUID trader = account(UserRole.TRADER);
+        offPlanTrades(trader);
+        TradeRow.open(trader, pair, EXIT).insert(sql);
+
+        as(trader, "/api/v1/journal?source=ALL&lesson=MANUAL_CLOSE")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(5))
+                .andExpect(jsonPath("$.items[0].status").value("CLOSED"));
+        as(trader, "/api/v1/journal?source=ALL&lesson=NO_STOP_LOSS&pageSize=2")
+                .andExpect(jsonPath("$.total").value(5))
+                .andExpect(jsonPath("$.items.length()").value(2));
+        as(trader, "/api/v1/journal?source=ALL&lesson=NO_STOP_LOSS&status=OPEN")
+                .andExpect(jsonPath("$.total").value(0));
+        // SIMULATED by default, as on the performance page: these are manual trades.
+        as(trader, "/api/v1/journal?lesson=NO_STOP_LOSS")
+                .andExpect(jsonPath("$.total").value(0));
+        as(trader, "/api/v1/journal?lesson=NOT_A_LESSON").andExpect(status().isBadRequest());
     }
 
     private void offPlanTrades(UUID trader) {
