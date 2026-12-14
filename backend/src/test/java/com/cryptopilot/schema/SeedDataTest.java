@@ -77,10 +77,10 @@ class SeedDataTest {
      * BR-70), V33 the two resend limits (BR-65), V34 the fee share threshold of HIGH_FEE_SHARE (BR-29, D-116); V11
      * seeds the five packages; V39 the Academy's 8 topics, 21 lessons and 64 glossary terms (T-114); V62 the first active
      * AI Assistant configuration (T-073), V66 and V70 a newer version each (D-146, T-074); V67 the switches of the two
-     * payment gateways (D-147).
+     * payment gateways (D-147); V83 the two thresholds of the performance insights (D-169).
      */
     private static final Map<String, Integer> SEEDED_ROW_COUNTS = Map.of(
-            "system_setting", 22,
+            "system_setting", 24,
             "trading_strategy", 3,
             "user_account", 1,
             "user_profile", 1,
@@ -130,7 +130,7 @@ class SeedDataTest {
 
     @ParameterizedTest(name = "{0} holds {1} seeded rows")
     @CsvSource({
-        "system_setting, 22",
+        "system_setting, 24",
         "trading_strategy, 3",
         "user_account, 1",
         "user_profile, 1",
@@ -450,6 +450,13 @@ class SeedDataTest {
         assertThat(settingValue("RESEND_MAX_PER_24_HOURS")).isEqualTo("5");
     }
 
+    /** D-169: the thresholds of the performance insights, seeded with the approved defaults. */
+    @Test
+    void D169_thePerformanceInsightThresholds_areSeededWithTheApprovedDefaults() {
+        assertThat(settingValue("PERFORMANCE_MIN_TRADES")).isEqualTo("20");
+        assertThat(settingValue("PERFORMANCE_LESSON_MIN_TRADES")).isEqualTo("5");
+    }
+
     @Test
     void everySeededSetting_carriesAValueItsDeclaredTypeParses() {
         List<Map<String, Object>> settings = jdbc.sql(
@@ -457,7 +464,7 @@ class SeedDataTest {
                 .query()
                 .listOfRows();
 
-        assertThat(settings).hasSize(22).allSatisfy(setting -> {
+        assertThat(settings).hasSize(24).allSatisfy(setting -> {
             String key = (String) setting.get("setting_key");
             String value = (String) setting.get("setting_value");
             switch ((String) setting.get("value_type")) {
