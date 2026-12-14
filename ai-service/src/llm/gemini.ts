@@ -20,6 +20,8 @@ export interface GeminiOptions {
   retryDelayMs?: number;
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
+  /** Told of every key the provider refuses, so an operator replaces it; only the key's last characters are named. */
+  warn?: (message: string) => void;
 }
 
 interface GeminiPart {
@@ -32,13 +34,21 @@ interface GeminiResponse {
   usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
 }
 
+/** The provider refuses the key, not the request: the same request may pass with another key. */
+class KeyRefusedError extends LlmError {
+  constructor(message: string) {
+    super("REJECTED", message);
+  }
+}
+
 /**
  * Google Gemini over its REST API (`models/{model}:generateContent`).
  *
  * The key travels in the `x-goog-api-key` header, never in the address, so it cannot end up in an access log or an
- * error message. A 429 moves to the next key, each key tried once per request: free-tier quotas are per key. A server
- * error, a timeout or a lost connection is retried once after a short pause (TECHNICAL_DESIGN 7.14: one retry on
- * 429/5xx). Any other refusal is final: the same request would be refused again.
+ * error message. A 429 moves to the next key, each key tried once per request: free-tier quotas are per project. So
+ * does a key that is deleted, blocked or out of credit, which would otherwise stop the work the other keys can do. A
+ * server error, a timeout or a lost connection is retried once after a short pause (TECHNICAL_DESIGN 7.14: one retry
+ * on 429/5xx). Any other refusal is final: the same request would be refused again.
  */
 export class GeminiProvider implements LlmProvider {
   readonly name = "gemini";
@@ -80,12 +90,14 @@ export class GeminiProvider implements LlmProvider {
   }
 
   /**
-   * One call with the key rotation and the retry: a 429 moves to the next key, each key tried once; a server error,
-   * a timeout or a lost connection is retried once after a pause; anything else is final. Once `signal` is aborted
-   * nothing is sent any more.
+   * One call with the key rotation and the retry: a 429 or a refused key moves to the next key, each key tried once; a
+   * server error, a timeout or a lost connection is retried once after a pause; anything else is final. When no key is
+   * left the call is rate limited if any key was, since that key works again later. Once `signal` is aborted nothing
+   * is sent any more.
    */
   private async send(model: string, body: string, signal: AbortSignal | undefined): Promise<GenerateResult> {
-    let rateLimited = 0;
+    let spentKeys = 0;
+    let rateLimited: LlmError | undefined;
     let retried = false;
     let index = this.nextKey;
     for (;;) {
@@ -101,9 +113,17 @@ export class GeminiProvider implements LlmProvider {
         if (!(error instanceof LlmError)) {
           throw error;
         }
-        if (error.kind === "RATE_LIMITED" && ++rateLimited < this.keys.length) {
-          index++;
-          continue;
+        const keyRefused = error instanceof KeyRefusedError;
+        if (keyRefused) {
+          this.options.warn?.(`${this.keyName(keyIndex)} was refused, replace it: ${error.message}`);
+        }
+        if (keyRefused || error.kind === "RATE_LIMITED") {
+          rateLimited ??= keyRefused ? undefined : error;
+          if (++spentKeys < this.keys.length) {
+            index++;
+            continue;
+          }
+          throw rateLimited ?? error;
         }
         if ((error.kind === "UNAVAILABLE" || error.kind === "TIMEOUT") && !retried) {
           retried = true;
@@ -113,6 +133,11 @@ export class GeminiProvider implements LlmProvider {
         throw error;
       }
     }
+  }
+
+  /** A key as a log may name it: its place in the list and its last four characters. */
+  private keyName(index: number): string {
+    return `Gemini key ${index + 1} of ${this.keys.length} (...${(this.keys[index] as string).slice(-4)})`;
   }
 
   /** The request body; exported shape checked by the tests, as the official REST reference writes it. */
@@ -174,7 +199,11 @@ export class GeminiProvider implements LlmProvider {
       throw new LlmError("UNAVAILABLE", `Gemini failed (HTTP ${response.status})`);
     }
     if (!response.ok) {
-      throw new LlmError("REJECTED", `Gemini refused the request (HTTP ${response.status}): ${await reason(response)}`);
+      const refusal = await refusalOf(response);
+      if (refusesTheKey(response.status, refusal.code)) {
+        throw new KeyRefusedError(`Gemini refused the key (HTTP ${response.status}): ${refusal.message}`);
+      }
+      throw new LlmError("REJECTED", `Gemini refused the request (HTTP ${response.status}): ${refusal.message}`);
     }
     let payload: GeminiResponse;
     try {
@@ -200,12 +229,27 @@ export class GeminiProvider implements LlmProvider {
   }
 }
 
-/** The provider's own message for a refusal, short; it names the field at fault and never the key. */
-async function reason(response: Response): Promise<string> {
+interface Refusal {
+  message: string;
+  /** The machine-readable reason (`google.rpc.ErrorInfo`), such as `API_KEY_INVALID`; absent when none is given. */
+  code?: string;
+}
+
+/**
+ * Whether a refusal is about the key: 401 (not valid or deleted), 402 (the prepaid credit is used up), 403 (blocked, or
+ * its project may not use the API). An older kind of key is refused with a 400, told from a bad request by its reason.
+ */
+function refusesTheKey(status: number, code: string | undefined): boolean {
+  return status === 401 || status === 402 || status === 403 || (status === 400 && code === "API_KEY_INVALID");
+}
+
+/** The provider's own words for a refusal, short; they name the field at fault and never the key. */
+async function refusalOf(response: Response): Promise<Refusal> {
   try {
-    const payload = (await response.json()) as { error?: { message?: string } };
-    return (payload.error?.message ?? "no message").slice(0, 300);
+    const payload = (await response.json()) as { error?: { message?: string; details?: { reason?: string }[] } };
+    const code = payload.error?.details?.find((detail) => detail.reason !== undefined)?.reason;
+    return { message: (payload.error?.message ?? "no message").slice(0, 300), ...(code === undefined ? {} : { code }) };
   } catch {
-    return "no message";
+    return { message: "no message" };
   }
 }

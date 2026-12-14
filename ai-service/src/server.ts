@@ -4,12 +4,17 @@ import { createLimiter } from "./limiter/limiter.js";
 import { createChatProvider, createProvider } from "./llm/index.js";
 
 const env = loadEnv();
+const chatKeys = env.LLM_CHAT_API_KEY === undefined ? "LLM_API_KEY" : "LLM_CHAT_API_KEY";
+const warnOf =
+  (keys: string) =>
+  (message: string): void =>
+    app.log.warn({ keys }, message);
 const app = buildApp({
   sharedSecret: env.AI_SERVICE_SHARED_SECRET,
-  provider: createProvider(env),
+  provider: createProvider(env, fetch, warnOf("LLM_API_KEY")),
   limiter: createLimiter({ requestsPerMinute: env.LLM_REQUESTS_PER_MINUTE, maxConcurrent: env.LLM_MAX_CONCURRENT }),
   chat: {
-    provider: createChatProvider(env),
+    provider: createChatProvider(env, fetch, warnOf(chatKeys)),
     limiter: createLimiter({
       requestsPerMinute: env.LLM_CHAT_REQUESTS_PER_MINUTE,
       maxConcurrent: env.LLM_CHAT_MAX_CONCURRENT,
