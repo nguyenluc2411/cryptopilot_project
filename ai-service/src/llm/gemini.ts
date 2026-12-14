@@ -16,6 +16,8 @@ export interface GeminiOptions {
   timeoutMs: number;
   /** Sent as generationConfig.thinkingConfig.thinkingLevel (Gemini 3 models); omitted when not set. */
   thinkingLevel?: GeminiThinkingLevel;
+  /** False when another provider stands behind this one: the time of the retry is worth more there. Default true. */
+  retry?: boolean;
   /** How long to wait before the one retry of a server error or a timeout. */
   retryDelayMs?: number;
   fetch?: typeof fetch;
@@ -48,7 +50,7 @@ class KeyRefusedError extends LlmError {
  * error message. A 429 moves to the next key, each key tried once per request: free-tier quotas are per project. So
  * does a key that is deleted, blocked or out of credit, which would otherwise stop the work the other keys can do. A
  * server error, a timeout or a lost connection is retried once after a short pause (TECHNICAL_DESIGN 7.14: one retry
- * on 429/5xx). Any other refusal is final: the same request would be refused again.
+ * on 429/5xx), unless `retry` is off. Any other refusal is final: the same request would be refused again.
  */
 export class GeminiProvider implements LlmProvider {
   readonly name = "gemini";
@@ -98,7 +100,7 @@ export class GeminiProvider implements LlmProvider {
   private async send(model: string, body: string, signal: AbortSignal | undefined): Promise<GenerateResult> {
     let spentKeys = 0;
     let rateLimited: LlmError | undefined;
-    let retried = false;
+    let retried = this.options.retry === false;
     let index = this.nextKey;
     for (;;) {
       const keyIndex = index % this.keys.length;

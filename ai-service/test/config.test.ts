@@ -44,6 +44,18 @@ describe("environment", () => {
     expect(() => loadEnv({ ...VALID, LLM_CHAT_API_KEY: " , " })).toThrow(/LLM_CHAT_API_KEY: needs at least one key/);
   });
 
+  it("NSF16 reads the second provider's settings, and takes a blank key as none", () => {
+    expect(loadEnv({ ...VALID, OPENROUTER_API_KEY: " " })).toMatchObject({
+      OPENROUTER_API_KEY: undefined,
+      OPENROUTER_CHAT_MODELS: ["google/gemini-3.5-flash-lite", "anthropic/claude-haiku-5.5"],
+      OPENROUTER_FIRST: false,
+    });
+    expect(
+      loadEnv({ ...VALID, OPENROUTER_API_KEY: " or-key ", OPENROUTER_CHAT_MODELS: "a/b, c/d", OPENROUTER_FIRST: "true" }),
+    ).toMatchObject({ OPENROUTER_API_KEY: "or-key", OPENROUTER_CHAT_MODELS: ["a/b", "c/d"], OPENROUTER_FIRST: true });
+    expect(() => loadEnv({ ...VALID, OPENROUTER_CHAT_MODELS: " , " })).toThrow(/needs at least one model/);
+  });
+
   it("names every wrong variable and echoes no value", () => {
     const attempt = () =>
       loadEnv({ AI_SERVICE_SHARED_SECRET: "too-short-secret", LLM_API_KEY: " , ", PORT: "99999", LLM_PROVIDER: "x" });
@@ -92,6 +104,41 @@ describe("wiring", () => {
     await createProvider(loadEnv({ ...VALID, LLM_CHAT_API_KEY: "chat-a" }), fetchFn).generateText(chat);
 
     expect(keys).toEqual(["chat-a", "key-a", "key-a"]);
+  });
+
+  it("NSF16 with an OpenRouter key the free keys are asked first and OpenRouter after them, or the other way round", async () => {
+    const asked = async (extra: Record<string, string>) => {
+      const hosts: string[] = [];
+      const fetchFn = (async (input: string | URL | Request) => {
+        hosts.push(new URL(String(input)).host);
+        return new Response("{}", { status: 503 });
+      }) as typeof fetch;
+      const warnings: string[] = [];
+      const provider = createChatProvider(loadEnv({ ...VALID, ...extra }), fetchFn, (message) => warnings.push(message));
+      await expect(
+        provider.generateText({
+          model: "m",
+          systemPrompt: "s",
+          turns: [{ role: "user", text: "q" }],
+          temperature: 0,
+          maxOutputTokens: 16,
+        }),
+      ).rejects.toMatchObject({ kind: "UNAVAILABLE" });
+      return { name: provider.name, hosts, warnings: warnings.length };
+    };
+    const gemini = "generativelanguage.googleapis.com";
+
+    // One call each: the Gemini retry is off, so both fit inside the budget of a question.
+    expect(await asked({ OPENROUTER_API_KEY: "or-key" })).toEqual({
+      name: "gemini+openrouter",
+      hosts: [gemini, "openrouter.ai"],
+      warnings: 1,
+    });
+    expect(await asked({ OPENROUTER_API_KEY: "or-key", OPENROUTER_FIRST: "true" })).toEqual({
+      name: "openrouter+gemini",
+      hosts: ["openrouter.ai", gemini],
+      warnings: 1,
+    });
   });
 
   it("builds a limiter that queues instead of refusing", async () => {

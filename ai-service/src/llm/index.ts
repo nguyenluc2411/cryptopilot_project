@@ -1,24 +1,45 @@
 import type { Env } from "../config/env.js";
+import { FallbackChatProvider } from "./fallback.js";
 import { GeminiProvider } from "./gemini.js";
-import type { LlmProvider } from "./provider.js";
+import { OpenRouterProvider } from "./openrouter.js";
+import type { ChatProvider, LlmProvider } from "./provider.js";
 
 /** Where a provider reports a key an operator has to replace. */
 export type Warn = (message: string) => void;
 
 /** The provider the environment names. Adding one is a case here and a class beside GeminiProvider. */
 export function createProvider(env: Env, fetchFn: typeof fetch = fetch, warn?: Warn): LlmProvider {
-  return build(env, env.LLM_API_KEY, env.LLM_TIMEOUT_MS, fetchFn, warn);
+  return build(env, env.LLM_API_KEY, env.LLM_TIMEOUT_MS, true, fetchFn, warn);
 }
 
-/** The assistant's provider (NSF-16): the same model provider on its own keys, or on the shared keys when none is set. */
-export function createChatProvider(env: Env, fetchFn: typeof fetch = fetch, warn?: Warn): LlmProvider {
-  return build(env, env.LLM_CHAT_API_KEY ?? env.LLM_API_KEY, env.LLM_CHAT_TIMEOUT_MS, fetchFn, warn);
+/**
+ * The assistant's provider (NSF-16): the same model provider on its own keys, or on the shared keys when none is set.
+ * With an OpenRouter key the two stand behind each other: the free keys answer first and OpenRouter, which is paid,
+ * only when they fail; OPENROUTER_FIRST turns that around. Each is then called once, so both fit inside the budget.
+ */
+export function createChatProvider(env: Env, fetchFn: typeof fetch = fetch, warn?: Warn): ChatProvider {
+  const apiKeys = env.LLM_CHAT_API_KEY ?? env.LLM_API_KEY;
+  if (env.OPENROUTER_API_KEY === undefined) {
+    return build(env, apiKeys, env.LLM_CHAT_TIMEOUT_MS, true, fetchFn, warn);
+  }
+  const free = build(env, apiKeys, env.LLM_CHAT_TIMEOUT_MS, false, fetchFn, warn);
+  const paid = new OpenRouterProvider({
+    apiKey: env.OPENROUTER_API_KEY,
+    models: env.OPENROUTER_CHAT_MODELS,
+    timeoutMs: env.LLM_CHAT_TIMEOUT_MS,
+    fetch: fetchFn,
+    ...(warn !== undefined ? { warn } : {}),
+  });
+  return env.OPENROUTER_FIRST
+    ? new FallbackChatProvider(paid, free, warn)
+    : new FallbackChatProvider(free, paid, warn);
 }
 
 function build(
   env: Env,
   apiKeys: readonly string[],
   timeoutMs: number,
+  retry: boolean,
   fetchFn: typeof fetch,
   warn: Warn | undefined,
 ): LlmProvider {
@@ -27,6 +48,7 @@ function build(
       return new GeminiProvider({
         apiKeys,
         timeoutMs,
+        retry,
         fetch: fetchFn,
         ...(warn !== undefined ? { warn } : {}),
         ...(env.LLM_BASE_URL !== undefined ? { baseUrl: env.LLM_BASE_URL } : {}),

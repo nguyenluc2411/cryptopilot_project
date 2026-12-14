@@ -1,6 +1,6 @@
 import type Bottleneck from "bottleneck";
 import type { FastifyInstance } from "fastify";
-import { LlmError, type LlmProvider } from "../llm/provider.js";
+import { LlmError, type ChatProvider } from "../llm/provider.js";
 import { chatTurns } from "../prompts/chat.js";
 import { ChatRequestSchema, type ChatResponse } from "../schemas/chat.js";
 import { failure, invalid } from "./failures.js";
@@ -12,7 +12,7 @@ export const BUDGET_HEADER = "x-request-budget-ms";
 export const DEFAULT_CHAT_BUDGET_MS = 60_000;
 
 export interface ChatRouteDeps {
-  provider: LlmProvider;
+  provider: ChatProvider;
   limiter: Bottleneck;
   /** The longest a question may take here, queue included; a shorter budget from the backend wins. */
   budgetMs?: number;
@@ -66,7 +66,7 @@ export function registerChat(app: FastifyInstance, deps: ChatRouteDeps): void {
       });
       const body: ChatResponse = {
         text: result.text,
-        model: input.model,
+        model: result.model ?? input.model,
         inputTokens: result.inputTokens,
         outputTokens: result.outputTokens,
       };
