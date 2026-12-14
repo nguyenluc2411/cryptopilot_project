@@ -59,6 +59,14 @@ public class CryptoPair extends BaseEntity {
     /** Longest symbol the column holds ({@code varchar(32)}). */
     static final int SYMBOL_LENGTH = 32;
 
+    /**
+     * Whether a pair of this symbol can be stored: upper-case Latin letters and digits, at most the column's length
+     * (T-164).
+     */
+    public static boolean supportsSymbol(String symbol) {
+        return PairSymbols.follows(symbol, SYMBOL_LENGTH);
+    }
+
     /** The highest leverage Binance offers on any USDⓈ-M contract, and so the highest an administrator may set. */
     public static final int MAX_LEVERAGE = 125;
 

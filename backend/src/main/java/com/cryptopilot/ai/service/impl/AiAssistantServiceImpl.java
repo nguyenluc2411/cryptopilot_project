@@ -131,7 +131,7 @@ public class AiAssistantServiceImpl implements AiAssistantService {
         requireTopicData(conversation.getTopic(), request);
         locks.lock(LOCK_SCOPE, userId);
         Instant now = clock.instant();
-        long used = messages.countQuestionsSince(userId, QuotaDay.start(now));
+        long used = messages.countQuotaUsesSince(userId, QuotaDay.start(now));
         entitlements.checkDailyQuota(userId, Feature.AI_CHAT_DAILY, used);
         AiContextSelection selection = new AiContextSelection(
                 request.pairId() != null ? request.pairId() : conversation.getPairId(),
@@ -151,7 +151,7 @@ public class AiAssistantServiceImpl implements AiAssistantService {
     @Transactional(readOnly = true)
     public QuotaResponse quota(UUID userId) {
         Instant now = clock.instant();
-        return quotaOf(userId, messages.countQuestionsSince(userId, QuotaDay.start(now)), now);
+        return quotaOf(userId, messages.countQuotaUsesSince(userId, QuotaDay.start(now)), now);
     }
 
     private QuotaResponse quotaOf(UUID userId, long used, Instant now) {

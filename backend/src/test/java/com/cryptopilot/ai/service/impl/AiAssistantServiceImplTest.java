@@ -120,7 +120,7 @@ class AiAssistantServiceImplTest {
 
     @Test
     void BR50_anUnlimitedQuota_hasNoRemainingCount_andAlwaysAllowsAQuestion() {
-        when(messages.countQuestionsSince(eq(userId), any())).thenReturn(250L);
+        when(messages.countQuotaUsesSince(eq(userId), any())).thenReturn(250L);
         when(entitlements.getLimit(userId, Feature.AI_CHAT_DAILY)).thenReturn(null);
 
         QuotaResponse quota = service.quota(userId);

@@ -3,6 +3,7 @@ package com.cryptopilot.journal.service;
 import com.cryptopilot.journal.dto.request.PerformanceFilterRequest;
 import com.cryptopilot.journal.dto.response.EquityPointResponse;
 import com.cryptopilot.journal.dto.response.PerformanceBreakdownResponse;
+import com.cryptopilot.journal.dto.response.PerformanceInsightsResponse;
 import com.cryptopilot.journal.dto.response.PerformanceSummaryResponse;
 import java.util.List;
 import java.util.UUID;
@@ -15,7 +16,7 @@ import java.util.UUID;
  * {@link com.cryptopilot.common.exception.BusinessException} {@code PLAN_FEATURE_NOT_INCLUDED} (MSG29). Implemented by
  * {@link com.cryptopilot.journal.service.impl.PerformanceServiceImpl}.
  *
- * <p>Rule: SRS 3.6.3; UC-25; BR-42, BR-62; D-58.
+ * <p>Rule: SRS 3.6.3; UC-25; BR-42, BR-62; D-58, D-169.
  */
 public interface PerformanceService {
 
@@ -30,6 +31,15 @@ public interface PerformanceService {
 
     /** The statistics per market, the highest total first. */
     List<PerformanceBreakdownResponse> byMarket(UUID userId, PerformanceFilterRequest request);
+
+    /**
+     * The insights of D-169: the edge verdict on every plan; the leaks, the as-planned comparison and every lesson with
+     * {@code ADVANCED_PERFORMANCE}, otherwise only the first lesson.
+     */
+    PerformanceInsightsResponse insights(UUID userId, PerformanceFilterRequest request);
+
+    /** The insights with every block and every lesson whatever the plan, for a caller that gates them itself. */
+    PerformanceInsightsResponse fullInsights(UUID userId, PerformanceFilterRequest request);
 
     /** The cumulative net P/L per exit day, oldest first. */
     List<EquityPointResponse> equityCurve(UUID userId, PerformanceFilterRequest request);

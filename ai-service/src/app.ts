@@ -4,6 +4,7 @@ import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastif
 import type { LlmProvider } from "./llm/provider.js";
 import { registerChat, type ChatRouteDeps } from "./routes/chat.js";
 import { registerNewsSummary } from "./routes/newsSummary.js";
+import { registerPerformanceReview } from "./routes/performanceReview.js";
 
 /** The header the backend proves itself with; nothing but the backend calls this service. */
 export const SECRET_HEADER = "x-ai-service-secret";
@@ -42,7 +43,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   registerNewsSummary(app, { provider: deps.provider, limiter: deps.limiter });
-  registerChat(app, deps.chat ?? { provider: deps.provider, limiter: deps.limiter });
+  const chat = deps.chat ?? { provider: deps.provider, limiter: deps.limiter };
+  registerChat(app, chat);
+  registerPerformanceReview(app, chat);
   return app;
 }
 

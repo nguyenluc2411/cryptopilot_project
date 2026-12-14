@@ -40,6 +40,7 @@ public final class TradeRow {
         values.put("fee", BigDecimal.ZERO);
         values.put("funding", null);
         values.put("incomplete", false);
+        values.put("widened", false);
         for (String nullable : new String[] {
             "stop",
             "take",
@@ -173,6 +174,12 @@ public final class TradeRow {
         return this;
     }
 
+    /** The stop loss was widened after the fill (D-111). */
+    public TradeRow widened() {
+        values.put("widened", true);
+        return this;
+    }
+
     public TradeRow reason(String reason) {
         values.put("reason", reason);
         return this;
@@ -212,13 +219,14 @@ public final class TradeRow {
                                                      funding_incomplete, realized_pnl, risk_amount,
                                                      planned_entry_price, entry_deviation_r, max_adverse_price,
                                                      max_favorable_price, setup_score_at_plan,
-                                                     setup_score_at_fill, trade_status, setup_description,
+                                                     setup_score_at_fill, stop_widened, trade_status,
+                                                     setup_description,
                                                      lessons_learned, mistakes, chart_image_url, created_at, updated_at,
                                                      version)
                         values (:id, :user, :pair, :plan, :strategy, :source, :market, :direction, :leverage, :entry,
                                 :stop, :take, :originalStop, :originalTake, :exitPrice, :quantity, :entryTime,
                                 :exitTime, :reason, :fee, :funding, :incomplete, :realized, :risk, :plannedEntry,
-                                :deviation, :adverse, :favorable, :scoreAtPlan, :scoreAtFill, :status, :setup,
+                                :deviation, :adverse, :favorable, :scoreAtPlan, :scoreAtFill, :widened, :status, :setup,
                                 :lessons, :mistakes, :chart, :written, :written, 1)""")
                 .params(values)
                 .param("id", id)
