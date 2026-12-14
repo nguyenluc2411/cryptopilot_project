@@ -5,10 +5,11 @@ import { createChatProvider, createProvider } from "./llm/index.js";
 
 const env = loadEnv();
 const chatKeys = env.LLM_CHAT_API_KEY === undefined ? "LLM_API_KEY" : "LLM_CHAT_API_KEY";
+// The message names the provider; the field names where its Gemini keys are set, as a key is told by its last characters.
 const warnOf =
-  (keys: string) =>
+  (geminiKeys: string) =>
   (message: string): void =>
-    app.log.warn({ keys }, message);
+    app.log.warn({ geminiKeys }, message);
 const app = buildApp({
   sharedSecret: env.AI_SERVICE_SHARED_SECRET,
   provider: createProvider(env, fetch, warnOf("LLM_API_KEY")),

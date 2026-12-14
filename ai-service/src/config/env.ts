@@ -10,6 +10,10 @@ const commaList = z
       .filter((item) => item.length > 0),
   );
 
+/** A name left blank in .env is a name not set, so its default applies. */
+const blankAsUnset = (value: unknown): unknown =>
+  typeof value === "string" && value.trim() === "" ? undefined : value;
+
 /**
  * The only models the paid provider may be asked for. One OpenRouter key opens every model it sells, some at a hundred
  * times the price, so a wrong name in the environment stops the start instead of spending the credit.
@@ -38,7 +42,7 @@ export const EnvSchema = z.object({
    * assistant shares LLM_API_KEY.
    */
   LLM_CHAT_API_KEY: z.preprocess(
-    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    blankAsUnset,
     commaList.pipe(z.array(z.string()).min(1, "needs at least one key")).optional(),
   ),
   LLM_CHAT_REQUESTS_PER_MINUTE: z.coerce.number().int().positive().default(10),
@@ -48,22 +52,22 @@ export const EnvSchema = z.object({
   /** How long a question may take here, queue included, when the backend does not say; the backend waits 60 s. */
   LLM_CHAT_BUDGET_MS: z.coerce.number().int().positive().default(60_000),
   /** The assistant's paid provider; blank, the assistant has the Gemini keys only. */
-  OPENROUTER_API_KEY: z.preprocess(
-    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
-    z.string().trim().optional(),
-  ),
+  OPENROUTER_API_KEY: z.preprocess(blankAsUnset, z.string().trim().optional()),
   /** The models OpenRouter may try, out of PAID_CHAT_MODELS; the one the administrator chose goes first (UC-50). */
-  OPENROUTER_CHAT_MODELS: z
-    .string()
-    .default(PAID_CHAT_MODELS.join(","))
-    .pipe(commaList)
-    .pipe(
-      z
-        .array(z.enum(PAID_CHAT_MODELS, `only ${PAID_CHAT_MODELS.join(" and ")} are allowed`))
-        .min(1, "needs at least one model"),
-    ),
+  OPENROUTER_CHAT_MODELS: z.preprocess(
+    blankAsUnset,
+    z
+      .string()
+      .default(PAID_CHAT_MODELS.join(","))
+      .pipe(commaList)
+      .pipe(
+        z
+          .array(z.enum(PAID_CHAT_MODELS, `only ${PAID_CHAT_MODELS.join(" and ")} are allowed`))
+          .min(1, "needs at least one model"),
+      ),
+  ),
   /** True: OpenRouter answers and the free Gemini keys are the last resort. False: the free keys are asked first. */
-  OPENROUTER_FIRST: z.stringbool().default(true),
+  OPENROUTER_FIRST: z.preprocess(blankAsUnset, z.stringbool().default(true)),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

@@ -106,6 +106,18 @@ describe("OpenRouterProvider", () => {
     }
   });
 
+  it("NSF16 fields sent as null count as absent", async () => {
+    const { provider } = openRouter(() =>
+      json({ model: null, error: null, usage: null, choices: [{ error: null, message: { content: "ok" } }] }),
+    );
+    await expect(provider.generateText(CHAT)).resolves.toEqual({ text: "ok", inputTokens: 0, outputTokens: 0 });
+  });
+
+  it("NSF16 a reason that is not text does not hide the failure", async () => {
+    const { provider } = openRouter(() => json({ error: { code: 400, message: { detail: "x" } } }, 400));
+    await expect(provider.generateText(CHAT)).rejects.toMatchObject({ kind: "REJECTED" });
+  });
+
   it("NSF16 a failure without a readable reason still has a kind", async () => {
     await expect(openRouter(() => new Response("<html>", { status: 502 })).provider.generateText(CHAT)).rejects.toMatchObject({ kind: "UNAVAILABLE" });
     await expect(openRouter(() => json({ error: {} })).provider.generateText(CHAT)).rejects.toMatchObject({ kind: "UNAVAILABLE" });

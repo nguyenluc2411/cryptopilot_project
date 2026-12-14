@@ -63,6 +63,11 @@ describe("environment", () => {
       OPENROUTER_FIRST: false,
     });
     expect(() => loadEnv({ ...VALID, OPENROUTER_CHAT_MODELS: " , " })).toThrow(/needs at least one model/);
+    // A name left blank in .env is not set: the service starts with the defaults.
+    expect(loadEnv({ ...VALID, OPENROUTER_CHAT_MODELS: "", OPENROUTER_FIRST: " " })).toMatchObject({
+      OPENROUTER_CHAT_MODELS: ["google/gemini-3.5-flash-lite", "anthropic/claude-haiku-5.5"],
+      OPENROUTER_FIRST: true,
+    });
   });
 
   it.each(["google/gemini-3.5-flash", "google/gemini-3.5-flash-lite,anthropic/claude-opus-5.5", "openrouter/auto"])(

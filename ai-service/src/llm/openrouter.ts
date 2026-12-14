@@ -21,14 +21,21 @@ export interface OpenRouterOptions {
 
 interface OpenRouterError {
   code?: number | string;
-  message?: string;
+  message?: unknown;
 }
 
+/** Any field may be left out or sent as null. */
 interface OpenRouterResponse {
-  model?: string;
-  choices?: { message?: { content?: string | null }; finish_reason?: string | null; error?: OpenRouterError }[];
-  usage?: { prompt_tokens?: number; completion_tokens?: number };
-  error?: OpenRouterError;
+  model?: string | null;
+  choices?:
+    | {
+        message?: { content?: string | null } | null;
+        finish_reason?: string | null;
+        error?: OpenRouterError | null;
+      }[]
+    | null;
+  usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
+  error?: OpenRouterError | null;
 }
 
 /**
@@ -37,8 +44,8 @@ interface OpenRouterResponse {
  *
  * The request names its model without the maker ("claude-haiku-5.5"), as the AI configuration stores it (UC-50). It only
  * chooses which model of the list goes first; one that is not on the list is never asked for, and leaves the list in its
- * own order. There is no retry here, since OpenRouter already moves to the next host
- * and the next model inside the one call.
+ * own order. There is no retry here, since OpenRouter already moves to the next host and the next model inside the
+ * one call.
  */
 export class OpenRouterProvider implements ChatProvider {
   readonly name = "openrouter";
@@ -97,7 +104,7 @@ export class OpenRouterProvider implements ChatProvider {
     const choice = payload.choices?.[0];
     // A model that fails after OpenRouter accepted the call is reported inside a 200.
     const late = payload.error ?? choice?.error;
-    if (late !== undefined) {
+    if (late !== undefined && late !== null) {
       throw this.failure(Number(late.code), late);
     }
     const text = (choice?.message?.content ?? "").trim();
@@ -108,7 +115,7 @@ export class OpenRouterProvider implements ChatProvider {
       text,
       inputTokens: payload.usage?.prompt_tokens ?? 0,
       outputTokens: payload.usage?.completion_tokens ?? 0,
-      ...(payload.model === undefined ? {} : { model: payload.model }),
+      ...(payload.model ? { model: payload.model } : {}),
     };
   }
 
@@ -117,11 +124,12 @@ export class OpenRouterProvider implements ChatProvider {
     return [...chosen, ...this.options.models.filter((model) => !chosen.includes(model))];
   }
 
-  private failure(status: number, error: OpenRouterError | undefined): LlmError {
-    const said = (error?.message ?? "no message").slice(0, 300);
+  private failure(status: number, error: OpenRouterError | null | undefined): LlmError {
+    const said = typeof error?.message === "string" ? error.message.slice(0, 300) : "no message";
     if (status === 401 || status === 402 || status === 403) {
-      this.options.warn?.(`OpenRouter refused the key or its credit is used up (HTTP ${status}): ${said}`);
-      return new LlmError("REJECTED", `OpenRouter refused the key (HTTP ${status}): ${said}`);
+      // 403 is also what a question refused by a model's moderation answers with, so the reason is quoted.
+      this.options.warn?.(`OpenRouter: check the key and its credit (HTTP ${status}): ${said}`);
+      return new LlmError("REJECTED", `OpenRouter refused the call (HTTP ${status}): ${said}`);
     }
     if (status === 429) {
       return new LlmError("RATE_LIMITED", "OpenRouter rate limited the request (HTTP 429)");
