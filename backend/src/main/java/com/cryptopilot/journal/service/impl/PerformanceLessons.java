@@ -15,12 +15,13 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Draws the lessons of the performance insights from their figures, with fixed rules and no model: each lesson names a
  * habit that cost money, says how much, and is ranked by that amount so the costliest habit comes first.
  *
- * <p>Rule: D-169 (3).
+ * <p>Rule: D-169 (3), D-172.
  *
  * <p>Reference: Tharp, V. K. (2007). <i>Trade Your Way to Financial Freedom</i> (2nd ed.). McGraw-Hill (expectancy in
  * R as the yardstick of a group of trades). Steenbarger, B. N. (2003). <i>The Psychology of Trading</i>. Wiley
@@ -44,7 +45,8 @@ final class PerformanceLessons {
      * only when it holds at least {@code minTrades} trades and cost more than nothing:
      *
      * <ul>
-     *   <li>a widened stop, a late entry or a manual close, measured in R against the baseline: the trades as planned
+     *   <li>a widened stop, a late entry, a manual close or an entry soon after a loss (D-172), measured in R against
+     *       the baseline: the trades as planned
      *       when at least {@code minTrades} of them have R, otherwise breaking even. The cost is what the group's
      *       trades would have made at the baseline's expectancy, {@code baselineR × risk − net P/L}, so a larger
      *       position weighs more;
@@ -69,23 +71,17 @@ final class PerformanceLessons {
 
         List<PerformanceLesson> lessons = new ArrayList<>();
         for (Map.Entry<PerformanceBreach, PerformanceLessonCode> rule : MEASURED_BREACHES.entrySet()) {
-            InsightGroup group = figures.breaches().get(rule.getKey());
-            if (group == null || group.tradesWithR() < minTrades || group.expectancyR() == null) {
-                continue;
-            }
-            BigDecimal impactAmount = baselineR.multiply(group.riskWithR()).subtract(group.netPnlWithR());
-            BigDecimal impactR =
-                    baselineR.subtract(group.expectancyR()).multiply(BigDecimal.valueOf(group.tradesWithR()));
-            if (impactAmount.signum() > 0 && impactR.signum() > 0) {
-                lessons.add(new PerformanceLesson(
-                        rule.getValue(),
-                        group.tradesWithR(),
-                        group.expectancyR(),
-                        baseline,
-                        baselineR,
-                        scaled(impactR),
-                        scaled(impactAmount)));
-            }
+            measured(rule.getValue(), figures.breaches().get(rule.getKey()), minTrades, baseline, baselineR)
+                    .ifPresent(lessons::add);
+        }
+        if (figures.afterLoss() != null) {
+            measured(
+                            PerformanceLessonCode.AFTER_LOSS,
+                            figures.afterLoss().soonAfterLoss(),
+                            minTrades,
+                            baseline,
+                            baselineR)
+                    .ifPresent(lessons::add);
         }
 
         InsightGroup noStop = figures.breaches().get(PerformanceBreach.NO_STOP_LOSS);
@@ -116,6 +112,31 @@ final class PerformanceLessons {
                 .reversed()
                 .thenComparing(PerformanceLesson::code));
         return List.copyOf(lessons);
+    }
+
+    /** The lesson of a group measured in R against the baseline, when it holds enough trades and cost something. */
+    private static Optional<PerformanceLesson> measured(
+            PerformanceLessonCode code,
+            InsightGroup group,
+            int minTrades,
+            InsightBaseline baseline,
+            BigDecimal baselineR) {
+        if (group == null || group.tradesWithR() < minTrades || group.expectancyR() == null) {
+            return Optional.empty();
+        }
+        BigDecimal impactAmount = baselineR.multiply(group.riskWithR()).subtract(group.netPnlWithR());
+        BigDecimal impactR = baselineR.subtract(group.expectancyR()).multiply(BigDecimal.valueOf(group.tradesWithR()));
+        if (impactAmount.signum() <= 0 || impactR.signum() <= 0) {
+            return Optional.empty();
+        }
+        return Optional.of(new PerformanceLesson(
+                code,
+                group.tradesWithR(),
+                group.expectancyR(),
+                baseline,
+                baselineR,
+                scaled(impactR),
+                scaled(impactAmount)));
     }
 
     private static BigDecimal scaled(BigDecimal value) {

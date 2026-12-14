@@ -3,6 +3,7 @@ package com.cryptopilot.journal.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.cryptopilot.journal.model.AfterLossFigures;
 import com.cryptopilot.journal.model.InsightGroup;
 import com.cryptopilot.journal.model.InsightLeak;
 import com.cryptopilot.journal.model.PerformanceInsightFigures;
@@ -19,7 +20,7 @@ import org.junit.jupiter.api.Test;
 /**
  * The rule-based lessons of the performance insights, on figures built by hand.
  *
- * <p>Rule: D-169 (3).
+ * <p>Rule: D-169 (3), D-172.
  */
 class PerformanceLessonsTest {
 
@@ -44,6 +45,32 @@ class PerformanceLessonsTest {
             assertThat(lesson.baselineR()).isEqualByComparingTo("0.5");
             assertThat(lesson.impactR()).isEqualByComparingTo("10");
             assertThat(lesson.impactAmount()).isEqualByComparingTo("100");
+        });
+    }
+
+    /** Soon after a loss: 5 trades at −1R, risk 50, net −50, against +0.5R as planned → 75; 7.5R. */
+    @Test
+    void D172_tradesSoonAfterALoss_worseThanAsPlanned_giveTheAfterLossLesson() {
+        InsightGroup asPlanned = group(5, 5, "0.5", "50", "25", "25");
+        PerformanceInsightFigures figures = new PerformanceInsightFigures(
+                NONE,
+                null,
+                null,
+                NO_LEAK,
+                NO_LEAK,
+                NO_LEAK,
+                BigDecimal.ZERO,
+                BigDecimal.ZERO,
+                asPlanned,
+                NONE,
+                breaches(),
+                new AfterLossFigures(group(5, 5, "-1", "50", "-50", "-50"), NONE, null, null));
+
+        assertThat(PerformanceLessons.draw(figures, MIN)).singleElement().satisfies(lesson -> {
+            assertThat(lesson.code()).isEqualTo(PerformanceLessonCode.AFTER_LOSS);
+            assertThat(lesson.baseline()).isEqualTo(InsightBaseline.AS_PLANNED);
+            assertThat(lesson.impactR()).isEqualByComparingTo("7.5");
+            assertThat(lesson.impactAmount()).isEqualByComparingTo("75");
         });
     }
 
@@ -161,7 +188,8 @@ class PerformanceLessonsTest {
                 BigDecimal.ZERO,
                 asPlanned,
                 NONE,
-                breaches);
+                breaches,
+                new AfterLossFigures(NONE, NONE, null, null));
     }
 
     private static InsightGroup group(

@@ -20,6 +20,7 @@ import java.util.Map;
  * @param asPlanned the trades with no breach
  * @param offPlan the trades with at least one breach
  * @param breaches the trades of each breach, every breach present
+ * @param afterLoss the trades entered soon after a loss against the others (D-172)
  */
 public record PerformanceInsightFigures(
         InsightGroup all,
@@ -32,7 +33,8 @@ public record PerformanceInsightFigures(
         BigDecimal totalFunding,
         InsightGroup asPlanned,
         InsightGroup offPlan,
-        Map<PerformanceBreach, InsightGroup> breaches) {
+        Map<PerformanceBreach, InsightGroup> breaches,
+        AfterLossFigures afterLoss) {
 
     public PerformanceInsightFigures {
         breaches = Map.copyOf(breaches);

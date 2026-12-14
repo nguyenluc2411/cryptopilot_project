@@ -8,6 +8,7 @@ import com.cryptopilot.journal.dto.response.ChartImageUploadResponse;
 import com.cryptopilot.journal.dto.response.JournalEntryDetailResponse;
 import com.cryptopilot.journal.dto.response.JournalEntryResponse;
 import com.cryptopilot.journal.model.JournalListQuery;
+import com.cryptopilot.journal.model.enums.PerformanceLessonCode;
 import com.cryptopilot.journal.model.enums.PerformanceMarket;
 import com.cryptopilot.journal.model.enums.PerformanceSource;
 import com.cryptopilot.journal.model.enums.TradeResult;
@@ -93,11 +94,18 @@ public class JournalController {
             @Parameter(description = "WIN, LOSS or BREAKEVEN by net P/L; only CLOSED trades match")
                     @RequestParam(required = false)
                     TradeResult result,
+            @Parameter(
+                            description = "Only the closed trades a lesson of the performance insights counts"
+                                    + " (D-169, D-172); the period then reads exit_time and the source defaults to"
+                                    + " SIMULATED, as on the performance page")
+                    @RequestParam(required = false)
+                    PerformanceLessonCode lesson,
             @Parameter(description = "Page from 1; default 1") @RequestParam(required = false) Integer page,
             @Parameter(description = "1 to 100; default 20") @RequestParam(required = false) Integer pageSize) {
         return journal.list(
                 UUID.fromString(caller.getSubject()),
-                new JournalListQuery(status, pairId, market, from, to, source, strategyId, result, page, pageSize));
+                new JournalListQuery(
+                        status, pairId, market, from, to, source, strategyId, result, lesson, page, pageSize));
     }
 
     @Operation(summary = "One of the caller's trades with its review (SCR-21)")

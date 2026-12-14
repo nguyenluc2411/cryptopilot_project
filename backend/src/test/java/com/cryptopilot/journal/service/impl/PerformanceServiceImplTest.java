@@ -14,6 +14,7 @@ import com.cryptopilot.journal.dto.request.PerformanceFilterRequest;
 import com.cryptopilot.journal.dto.response.PerformanceBreakdownResponse;
 import com.cryptopilot.journal.dto.response.PerformanceInsightsResponse;
 import com.cryptopilot.journal.dto.response.PerformanceSummaryResponse;
+import com.cryptopilot.journal.model.AfterLossFigures;
 import com.cryptopilot.journal.model.InsightGroup;
 import com.cryptopilot.journal.model.InsightLeak;
 import com.cryptopilot.journal.model.PerformanceCounts;
@@ -158,7 +159,7 @@ class PerformanceServiceImplTest {
                 new BigDecimal("-30"));
         InsightLeak noLeak = new InsightLeak(0, BigDecimal.ZERO, BigDecimal.ZERO);
         PerformanceQueryRepository statistics = mock(PerformanceQueryRepository.class);
-        when(statistics.insights(any(), eq(new BigDecimal("0.1"))))
+        when(statistics.insights(any(), eq(new BigDecimal("0.1")), eq(60)))
                 .thenReturn(new PerformanceInsightFigures(
                         all,
                         new BigDecimal("1.2"),
@@ -170,11 +171,13 @@ class PerformanceServiceImplTest {
                         BigDecimal.ZERO,
                         none,
                         all,
-                        breaches));
+                        breaches,
+                        new AfterLossFigures(none, all, null, null)));
         SystemSettingApi settings = mock(SystemSettingApi.class);
         when(settings.decimal(PerformanceServiceImpl.LATE_ENTRY_R)).thenReturn(new BigDecimal("0.1"));
         when(settings.integer(PerformanceServiceImpl.MIN_TRADES)).thenReturn(20);
         when(settings.integer(PerformanceServiceImpl.LESSON_MIN_TRADES)).thenReturn(5);
+        when(settings.integer(PerformanceServiceImpl.AFTER_LOSS_MINUTES)).thenReturn(60);
         return new PerformanceServiceImpl(
                 statistics,
                 entitlements,
@@ -182,5 +185,23 @@ class PerformanceServiceImplTest {
                 mock(StrategyCatalog.class),
                 settings,
                 Clock.fixed(LATE, ZoneOffset.UTC));
+    }
+
+    /** Risk 15 after a loss against 10 otherwise: 1.5; without a mean on either side, no ratio. */
+    @Test
+    void D172_theRiskRatioAfterALoss_comparesTheMeans() {
+        InsightGroup none = new InsightGroup(0, 0, 0, null, BigDecimal.ZERO, 0, null, BigDecimal.ZERO, BigDecimal.ZERO);
+
+        assertThat(PerformanceServiceImpl.afterLoss(
+                                new AfterLossFigures(none, none, new BigDecimal("15"), BigDecimal.TEN), 60)
+                        .riskRatio())
+                .isEqualByComparingTo("1.5");
+        assertThat(PerformanceServiceImpl.afterLoss(new AfterLossFigures(none, none, null, BigDecimal.TEN), 60)
+                        .riskRatio())
+                .isNull();
+        assertThat(PerformanceServiceImpl.afterLoss(
+                                new AfterLossFigures(none, none, BigDecimal.ONE, BigDecimal.ZERO), 30)
+                        .windowMinutes())
+                .isEqualTo(30);
     }
 }

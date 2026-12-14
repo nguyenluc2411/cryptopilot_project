@@ -52,6 +52,7 @@ public final class TradeRow {
             "adverse",
             "favorable",
             "scoreAtPlan",
+            "timeframe",
             "scoreAtFill",
             "setup",
             "lessons",
@@ -65,6 +66,11 @@ public final class TradeRow {
     /** A closed trade with this exit, entered an hour before it. */
     public static TradeRow closed(UUID user, UUID pair, Instant exit) {
         return new TradeRow(user, pair, exit.minusSeconds(3600), exit);
+    }
+
+    /** A closed trade entered and exited at these instants. */
+    public static TradeRow closed(UUID user, UUID pair, Instant entry, Instant exit) {
+        return new TradeRow(user, pair, entry, exit);
     }
 
     /** An open trade with this entry. */
@@ -174,6 +180,12 @@ public final class TradeRow {
         return this;
     }
 
+    /** The timeframe the plan was analysed on (D-112). */
+    public TradeRow timeframe(String timeframe) {
+        values.put("timeframe", timeframe);
+        return this;
+    }
+
     /** The stop loss was widened after the fill (D-111). */
     public TradeRow widened() {
         values.put("widened", true);
@@ -219,14 +231,16 @@ public final class TradeRow {
                                                      funding_incomplete, realized_pnl, risk_amount,
                                                      planned_entry_price, entry_deviation_r, max_adverse_price,
                                                      max_favorable_price, setup_score_at_plan,
-                                                     setup_score_at_fill, stop_widened, trade_status,
+                                                     setup_score_at_fill, analysis_timeframe, stop_widened,
+                                                     trade_status,
                                                      setup_description,
                                                      lessons_learned, mistakes, chart_image_url, created_at, updated_at,
                                                      version)
                         values (:id, :user, :pair, :plan, :strategy, :source, :market, :direction, :leverage, :entry,
                                 :stop, :take, :originalStop, :originalTake, :exitPrice, :quantity, :entryTime,
                                 :exitTime, :reason, :fee, :funding, :incomplete, :realized, :risk, :plannedEntry,
-                                :deviation, :adverse, :favorable, :scoreAtPlan, :scoreAtFill, :widened, :status, :setup,
+                                :deviation, :adverse, :favorable, :scoreAtPlan, :scoreAtFill, :timeframe, :widened, :status,
+                                :setup,
                                 :lessons, :mistakes, :chart, :written, :written, 1)""")
                 .params(values)
                 .param("id", id)

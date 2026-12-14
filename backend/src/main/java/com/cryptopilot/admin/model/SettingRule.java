@@ -49,7 +49,8 @@ public record SettingRule(BigDecimal min, BigDecimal max, int scale) {
             Map.entry("RESEND_MIN_INTERVAL_SECONDS", integer(1, 3600)),
             Map.entry("RESEND_MAX_PER_24_HOURS", integer(1, 100)),
             Map.entry("PERFORMANCE_MIN_TRADES", integer(1, 1000)),
-            Map.entry("PERFORMANCE_LESSON_MIN_TRADES", integer(1, 100)));
+            Map.entry("PERFORMANCE_LESSON_MIN_TRADES", integer(1, 100)),
+            Map.entry("PERFORMANCE_AFTER_LOSS_MINUTES", integer(5, 1440)));
 
     /** BR-69: the deviation that needs a confirmation starts at or below the one that is refused. */
     private static final Map<String, String> AT_MOST = Map.of("ENTRY_DEVIATION_CONFIRM_R", "ENTRY_DEVIATION_BLOCK_R");
