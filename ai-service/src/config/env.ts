@@ -11,6 +11,12 @@ const commaList = z
   );
 
 /**
+ * The only models the paid provider may be asked for. One OpenRouter key opens every model it sells, some at a hundred
+ * times the price, so a wrong name in the environment stops the start instead of spending the credit.
+ */
+export const PAID_CHAT_MODELS = ["google/gemini-3.5-flash-lite", "anthropic/claude-haiku-5.5"] as const;
+
+/**
  * The environment the service runs in. Only this service reads the LLM key (ADR-004): the backend never holds it.
  * The model, the prompt and the generation settings are not here; the backend sends them with every request, so
  * changing them needs no deployment of this service (TECHNICAL_DESIGN 7.14).
@@ -46,12 +52,16 @@ export const EnvSchema = z.object({
     (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
     z.string().trim().optional(),
   ),
-  /** The models OpenRouter tries, in order, spelled as it does; the model the backend sends is Gemini's own name. */
+  /** The models OpenRouter tries, in order, out of PAID_CHAT_MODELS; the model the backend sends is not used there. */
   OPENROUTER_CHAT_MODELS: z
     .string()
-    .default("google/gemini-3.5-flash-lite,anthropic/claude-haiku-5.5")
+    .default(PAID_CHAT_MODELS.join(","))
     .pipe(commaList)
-    .pipe(z.array(z.string()).min(1, "needs at least one model")),
+    .pipe(
+      z
+        .array(z.enum(PAID_CHAT_MODELS, `only ${PAID_CHAT_MODELS.join(" and ")} are allowed`))
+        .min(1, "needs at least one model"),
+    ),
   /** True asks OpenRouter before the free keys: steadier and faster, and every question is paid. */
   OPENROUTER_FIRST: z.stringbool().default(false),
 });

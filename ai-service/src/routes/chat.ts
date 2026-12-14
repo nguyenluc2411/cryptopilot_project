@@ -70,6 +70,11 @@ export function registerChat(app: FastifyInstance, deps: ChatRouteDeps): void {
         inputTokens: result.inputTokens,
         outputTokens: result.outputTokens,
       };
+      // "google/..." and "anthropic/..." were paid on OpenRouter; a name without a maker came from the free Gemini keys.
+      request.log.info(
+        { model: body.model, inputTokens: body.inputTokens, outputTokens: body.outputTokens },
+        "question answered",
+      );
       return reply.send(body);
     } catch (error) {
       if (error instanceof LlmError) {

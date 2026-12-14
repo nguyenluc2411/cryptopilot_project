@@ -51,10 +51,28 @@ describe("environment", () => {
       OPENROUTER_FIRST: false,
     });
     expect(
-      loadEnv({ ...VALID, OPENROUTER_API_KEY: " or-key ", OPENROUTER_CHAT_MODELS: "a/b, c/d", OPENROUTER_FIRST: "true" }),
-    ).toMatchObject({ OPENROUTER_API_KEY: "or-key", OPENROUTER_CHAT_MODELS: ["a/b", "c/d"], OPENROUTER_FIRST: true });
+      loadEnv({
+        ...VALID,
+        OPENROUTER_API_KEY: " or-key ",
+        OPENROUTER_CHAT_MODELS: " anthropic/claude-haiku-5.5, google/gemini-3.5-flash-lite",
+        OPENROUTER_FIRST: "true",
+      }),
+    ).toMatchObject({
+      OPENROUTER_API_KEY: "or-key",
+      OPENROUTER_CHAT_MODELS: ["anthropic/claude-haiku-5.5", "google/gemini-3.5-flash-lite"],
+      OPENROUTER_FIRST: true,
+    });
     expect(() => loadEnv({ ...VALID, OPENROUTER_CHAT_MODELS: " , " })).toThrow(/needs at least one model/);
   });
+
+  it.each(["google/gemini-3.5-flash", "google/gemini-3.5-flash-lite,anthropic/claude-opus-5.5", "openrouter/auto"])(
+    "NSF16 does not start with a paid model outside the two allowed: %s",
+    (models) => {
+      expect(() => loadEnv({ ...VALID, OPENROUTER_CHAT_MODELS: models })).toThrow(
+        /OPENROUTER_CHAT_MODELS\.\d: only google\/gemini-3\.5-flash-lite and anthropic\/claude-haiku-5\.5 are allowed/,
+      );
+    },
+  );
 
   it("names every wrong variable and echoes no value", () => {
     const attempt = () =>
