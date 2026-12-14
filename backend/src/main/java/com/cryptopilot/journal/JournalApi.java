@@ -7,7 +7,7 @@ import java.util.UUID;
 /**
  * What the {@code journal} module tells other modules about one Trader's closed trades.
  *
- * <p>Rule: BR-42, BR-51, BR-70; TECHNICAL_DESIGN 7.14; D-111, D-165.
+ * <p>Rule: BR-42, BR-51, BR-70; TECHNICAL_DESIGN 7.14; D-111, D-165, D-169.
  */
 public interface JournalApi {
 
@@ -22,4 +22,13 @@ public interface JournalApi {
      * left out. For the outcome of plans shared in community posts, read once per page (D-165 (3)).
      */
     Map<UUID, PlanOutcome> planOutcomes(Collection<UUID> planIds);
+
+    /**
+     * Every figure of the performance insights over {@code query}, as if the Trader's plan included them all, for the
+     * AI review of the performance. No plan feature is checked here: the caller gates the review. A filter outside its
+     * range is refused as the dashboard refuses it (MSG15).
+     *
+     * <p>Rule: D-169 (5); BR-51.
+     */
+    PerformanceReviewFacts performanceReviewFacts(UUID userId, PerformanceReviewQuery query);
 }

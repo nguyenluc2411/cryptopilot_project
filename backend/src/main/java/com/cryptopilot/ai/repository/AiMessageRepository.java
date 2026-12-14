@@ -46,18 +46,23 @@ public interface AiMessageRepository extends Repository<AiMessage, UUID> {
             @Param("conversationId") UUID conversationId, @Param("before") Instant before, Pageable page);
 
     /**
-     * The Trader's questions that count against today's quota (BR-50, D-61): pending or completed, never failed,
-     * since {@code from}, deleted conversations included.
+     * What counts against the Trader's quota of today since {@code from} (BR-50, D-61): the questions, pending or
+     * completed, never failed, deleted conversations included, and the performance reviews written or being written
+     * (D-169 (5)); a review read back from the cache is no row and costs nothing.
      */
     @Transactional(readOnly = true)
     @Query(value = """
-                    select count(*) from ai_message m
-                    join ai_conversation c on c.conversation_id = m.conversation_id
-                    where c.user_id = :userId
-                      and m.sender_role = 'USER'
-                      and m.message_status in ('PENDING', 'COMPLETED')
-                      and m.created_at >= :from""", nativeQuery = true)
-    long countQuestionsSince(@Param("userId") UUID userId, @Param("from") Instant from);
+                    select (select count(*) from ai_message m
+                            join ai_conversation c on c.conversation_id = m.conversation_id
+                            where c.user_id = :userId
+                              and m.sender_role = 'USER'
+                              and m.message_status in ('PENDING', 'COMPLETED')
+                              and m.created_at >= :from)
+                         + (select count(*) from ai_performance_review r
+                            where r.user_id = :userId
+                              and r.review_status in ('PENDING', 'COMPLETED')
+                              and r.created_at >= :from)""", nativeQuery = true)
+    long countQuotaUsesSince(@Param("userId") UUID userId, @Param("from") Instant from);
 
     /** Moves a question from PENDING to {@code status}; 0 when it was already decided. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)

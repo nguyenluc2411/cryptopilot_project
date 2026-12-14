@@ -2,21 +2,33 @@ package com.cryptopilot.journal.service.impl;
 
 import com.cryptopilot.journal.JournalApi;
 import com.cryptopilot.journal.PerformanceDigest;
+import com.cryptopilot.journal.PerformanceReviewFacts;
+import com.cryptopilot.journal.PerformanceReviewQuery;
 import com.cryptopilot.journal.PlanOutcome;
+import com.cryptopilot.journal.dto.request.PerformanceFilterRequest;
+import com.cryptopilot.journal.dto.response.InsightBreachResponse;
+import com.cryptopilot.journal.dto.response.InsightDisciplineResponse;
+import com.cryptopilot.journal.dto.response.InsightGroupResponse;
+import com.cryptopilot.journal.dto.response.InsightLeaksResponse;
+import com.cryptopilot.journal.dto.response.InsightVerdictResponse;
+import com.cryptopilot.journal.dto.response.PerformanceInsightsResponse;
 import com.cryptopilot.journal.entity.TradingJournal;
 import com.cryptopilot.journal.model.PerformanceCounts;
 import com.cryptopilot.journal.model.PerformanceDetail;
 import com.cryptopilot.journal.model.PerformanceFilter;
 import com.cryptopilot.journal.model.TradePeriod;
+import com.cryptopilot.journal.model.enums.PerformanceBreach;
 import com.cryptopilot.journal.model.enums.PerformanceMarket;
 import com.cryptopilot.journal.model.enums.PerformanceSource;
 import com.cryptopilot.journal.repository.PerformanceQueryRepository;
 import com.cryptopilot.journal.repository.TradingJournalRepository;
+import com.cryptopilot.journal.service.PerformanceService;
 import com.cryptopilot.trading.TradeNetPnl;
 import com.cryptopilot.trading.model.enums.PositionStatus;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -41,7 +53,50 @@ public class JournalApiImpl implements JournalApi {
 
     private final PerformanceQueryRepository statistics;
     private final TradingJournalRepository journal;
+    private final PerformanceService performance;
     private final Clock clock;
+
+    @Override
+    public PerformanceReviewFacts performanceReviewFacts(UUID userId, PerformanceReviewQuery query) {
+        Objects.requireNonNull(userId, "userId");
+        Objects.requireNonNull(query, "query");
+        PerformanceInsightsResponse insights = performance.fullInsights(
+                userId,
+                new PerformanceFilterRequest(
+                        query.from(), query.to(), query.market(), query.source(), query.pairId(), query.strategyId()));
+        InsightVerdictResponse verdict = insights.verdict();
+        InsightLeaksResponse leaks = insights.leaks();
+        InsightDisciplineResponse discipline = insights.discipline();
+        Map<PerformanceBreach, PerformanceReviewFacts.Group> breaches = new EnumMap<>(PerformanceBreach.class);
+        for (InsightBreachResponse breach : discipline.breaches()) {
+            breaches.put(breach.breach(), group(breach.figures()));
+        }
+        return new PerformanceReviewFacts(
+                verdict.trades(),
+                verdict.tradesWithR(),
+                verdict.enoughTrades(),
+                verdict.winRate(),
+                verdict.averageWinR(),
+                verdict.averageLossR(),
+                verdict.expectancyR(),
+                verdict.totalNetPnl(),
+                leaks.lateEntry().amount(),
+                leaks.lossBeyondStop().amount(),
+                leaks.givebackBeforeManualClose().amount(),
+                leaks.fees(),
+                leaks.funding(),
+                group(discipline.asPlanned()),
+                group(discipline.offPlan()),
+                breaches,
+                insights.lessons().stream()
+                        .map(lesson -> new PerformanceReviewFacts.Lesson(
+                                lesson.code(), lesson.trades(), lesson.impactAmount(), lesson.impactR()))
+                        .toList());
+    }
+
+    private static PerformanceReviewFacts.Group group(InsightGroupResponse group) {
+        return new PerformanceReviewFacts.Group(group.trades(), group.winRate(), group.expectancyR(), group.netPnl());
+    }
 
     @Override
     public PerformanceDigest performanceDigest(UUID userId) {

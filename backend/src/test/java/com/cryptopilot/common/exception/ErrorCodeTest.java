@@ -106,6 +106,8 @@ class ErrorCodeTest {
             Map.entry(ErrorCode.NEWS_FEED_UNREADABLE, "MSG15 400"),
             Map.entry(ErrorCode.NEWS_SOURCE_CRAWLED_RECENTLY, "MSG50 429"),
             Map.entry(ErrorCode.NEWS_SUMMARY_UNAVAILABLE, "MSG31 503"),
+            Map.entry(ErrorCode.AI_REVIEW_UNAVAILABLE, "MSG31 503"),
+            Map.entry(ErrorCode.AI_REVIEW_NO_TRADES, "MSG43 409"),
             Map.entry(ErrorCode.FOLLOW_SELF, "MSG43 409"),
             Map.entry(ErrorCode.BLOCK_SELF, "MSG43 409"),
             Map.entry(ErrorCode.RELATION_NOT_ALLOWED, "MSG43 409"),

@@ -115,6 +115,15 @@ public class PerformanceServiceImpl implements PerformanceService {
 
     @Override
     public PerformanceInsightsResponse insights(UUID userId, PerformanceFilterRequest request) {
+        return insights(userId, request, entitlements.hasFeature(userId, Feature.ADVANCED_PERFORMANCE));
+    }
+
+    @Override
+    public PerformanceInsightsResponse fullInsights(UUID userId, PerformanceFilterRequest request) {
+        return insights(userId, request, true);
+    }
+
+    private PerformanceInsightsResponse insights(UUID userId, PerformanceFilterRequest request, boolean full) {
         TradePeriod period = TradePeriods.resolve(request.from(), request.to(), clock);
         PerformanceFilter filter = filter(userId, request, period);
         PerformanceInsightFigures figures = statistics.insights(filter, settings.decimal(LATE_ENTRY_R));
@@ -124,7 +133,7 @@ public class PerformanceServiceImpl implements PerformanceService {
                 .map(PerformanceServiceImpl::lesson)
                 .toList();
         InsightVerdictResponse verdict = verdict(figures, minTrades);
-        if (!entitlements.hasFeature(userId, Feature.ADVANCED_PERFORMANCE)) {
+        if (!full) {
             List<InsightLessonResponse> shown =
                     lessons.stream().limit(FREE_LESSONS).toList();
             return new PerformanceInsightsResponse(

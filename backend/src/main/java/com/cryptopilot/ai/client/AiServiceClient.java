@@ -6,6 +6,10 @@ import com.cryptopilot.ai.NewsSummaryResult;
 import com.cryptopilot.ai.model.AiChatAnswer;
 import com.cryptopilot.ai.model.AiChatRequest;
 import com.cryptopilot.ai.model.ChatTurn;
+import com.cryptopilot.ai.model.PerformanceReviewAnswer;
+import com.cryptopilot.ai.model.PerformanceReviewCall;
+import com.cryptopilot.ai.model.PerformanceReviewContent;
+import com.cryptopilot.ai.model.ReviewPoint;
 import com.cryptopilot.ai.model.enums.SenderRole;
 import java.io.IOException;
 import java.net.URI;
@@ -19,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -114,6 +119,47 @@ public class AiServiceClient implements AutoCloseable {
                 answer.path("model").asString(request.model()),
                 answer.path("inputTokens").asInt(0),
                 answer.path("outputTokens").asInt(0));
+    }
+
+    /**
+     * {@code POST /v1/performance/review} (D-169 (5)): the Trader's figures in, a review out. The AI Service has already
+     * kept, in each point, only the codes it was sent; this reads the answer as it came.
+     */
+    public PerformanceReviewAnswer reviewPerformance(PerformanceReviewCall call) {
+        requireConfigured();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", call.model());
+        body.put("systemPrompt", call.systemPrompt());
+        body.put("temperature", call.temperature().doubleValue());
+        body.put("maxOutputTokens", call.maxOutputTokens());
+        body.put("language", call.language());
+        body.put("facts", new TreeMap<>(call.facts()));
+        JsonNode answer = post(
+                "/v1/performance/review",
+                body,
+                call.timeout(),
+                Map.of(BUDGET_HEADER, Long.toString(call.timeout().toMillis())));
+        return new PerformanceReviewAnswer(
+                new PerformanceReviewContent(
+                        text(answer, "summary"),
+                        points(answer.path("strengths")),
+                        points(answer.path("weaknesses")),
+                        points(answer.path("actions"))),
+                answer.path("model").asString(call.model()),
+                answer.path("inputTokens").asInt(0),
+                answer.path("outputTokens").asInt(0));
+    }
+
+    private static List<ReviewPoint> points(JsonNode array) {
+        List<ReviewPoint> points = new ArrayList<>();
+        for (JsonNode point : array) {
+            List<String> evidence = new ArrayList<>();
+            for (JsonNode code : point.path("evidence")) {
+                evidence.add(code.asString());
+            }
+            points.add(new ReviewPoint(point.path("text").asString(""), evidence));
+        }
+        return points;
     }
 
     @Override

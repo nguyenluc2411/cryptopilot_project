@@ -674,6 +674,12 @@ cryptopilot:
       # UC-50: the models an administrator may choose. The AI Service pays for these two only (PAID_CHAT_MODELS there):
       # the chosen one answers, the other stands behind it, and the free Gemini keys are the last resort.
       models: [gemini-3.5-flash-lite, claude-haiku-5.5]
+    review:
+      # D-169 (5): the AI review of the performance, written by the active configuration's model with these
+      # instructions. It costs one question of the day's quota (BR-50); the same filters and trades are read back free.
+      prompt: classpath:prompts/performance-review.txt
+      max-output-tokens: 1500
+      timeout: 60s
   news:
     rss:
       # NSF-10: each feed is read with a 30-second timeout. UC-49 reads a feed once before an administrator saves it.

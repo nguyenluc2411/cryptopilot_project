@@ -38,6 +38,9 @@ public interface PerformanceService {
      */
     PerformanceInsightsResponse insights(UUID userId, PerformanceFilterRequest request);
 
+    /** The insights with every block and every lesson whatever the plan, for a caller that gates them itself. */
+    PerformanceInsightsResponse fullInsights(UUID userId, PerformanceFilterRequest request);
+
     /** The cumulative net P/L per exit day, oldest first. */
     List<EquityPointResponse> equityCurve(UUID userId, PerformanceFilterRequest request);
 }
