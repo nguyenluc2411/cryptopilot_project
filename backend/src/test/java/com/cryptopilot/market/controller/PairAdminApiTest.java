@@ -551,6 +551,57 @@ class PairAdminApiTest {
     }
 
     /**
+     * A symbol the exchange trades but spelt with characters the system does not store (Chinese characters, in the
+     * pair or in its coin) is still listed, so the administrator sees what the exchange has, and adding it is refused
+     * with its own message instead of failing; neither the pair nor its coin is written. A symbol longer than the
+     * column is refused by the request already (T-164).
+     */
+    @Test
+    void UC45_aSymbolTheSystemCannotStore_isListed_butRefusedWithNothingWritten() throws Exception {
+        String chinese = "\u5E01\u5B89" + base + "USDT";
+        String latinOfAChineseCoin = base + "CNUSDT";
+        String chineseCoin = "\u4EBA\u751F" + base;
+        removeAfter.add(chinese.replace("USDT", ""));
+        removeAfter.add(chineseCoin);
+        ExchangeSymbol ofChineseCoin = new ExchangeSymbol(
+                latinOfAChineseCoin,
+                ExchangeSymbol.TRADING,
+                chineseCoin,
+                "USDT",
+                null,
+                new BigDecimal("0.01"),
+                new BigDecimal("0.001"),
+                new BigDecimal("0.001"),
+                new BigDecimal("5"));
+        when(exchange.spotExchangeInfo()).thenReturn(List.of(listed(chinese, null), ofChineseCoin));
+        when(exchange.futuresExchangeInfo()).thenReturn(List.of());
+
+        as(admin, get(PAIRS + "/exchange-symbols?q=" + base))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
+        for (String symbol : List.of(chinese, latinOfAChineseCoin)) {
+            as(admin, post(PAIRS), "{\"symbol\": \"" + symbol + "\"}")
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("PAIR_SYMBOL_NOT_SUPPORTED"))
+                    .andExpect(jsonPath("$.messageCode").value("MSG67"));
+        }
+        as(admin, post(PAIRS), "{\"symbol\": \"" + base + "X".repeat(30) + "USDT\"}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.symbol").value("MSG01"));
+        assertThat(sql.sql("select count(*) from crypto_pair where symbol in (?, ?)")
+                        .params(chinese, latinOfAChineseCoin)
+                        .query(Long.class)
+                        .single())
+                .isZero();
+        assertThat(sql.sql("select count(*) from coin where symbol in (?, ?)")
+                        .params(chinese.replace("USDT", ""), chineseCoin)
+                        .query(Long.class)
+                        .single())
+                .as("no coin left behind without its pair")
+                .isZero();
+    }
+
+    /**
      * Two administrators adding the same symbol at once: one pair, placed, with one CREATED audit row; the other is
      * told it is already a pair. The pair, its place and its audit row are written in one transaction (BR-57).
      */

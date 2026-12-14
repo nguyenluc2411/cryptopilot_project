@@ -146,9 +146,20 @@ public class PairAdminServiceImpl implements PairAdminService {
         }
         List<ExchangeSymbol> spot = exchange.spotExchangeInfo();
         List<ExchangeSymbol> futures = exchange.futuresExchangeInfo();
-        if (!trading(MarketType.SPOT, spot).containsKey(wanted)
-                && !trading(MarketType.FUTURES, futures).containsKey(wanted)) {
-            throw new BusinessException(ErrorCode.PAIR_NOT_TRADING, "the exchange trades " + wanted + " nowhere");
+        ExchangeListing listing = Optional.ofNullable(
+                        trading(MarketType.SPOT, spot).get(wanted))
+                .or(() ->
+                        Optional.ofNullable(trading(MarketType.FUTURES, futures).get(wanted)))
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.PAIR_NOT_TRADING, "the exchange trades " + wanted + " nowhere"));
+        // Before anything is written: a coin is stored in its own transaction, so a symbol refused later would leave
+        // its coin behind without a pair.
+        if (!CryptoPair.supportsSymbol(wanted)
+                || !Coin.supportsSymbol(listing.baseAsset())
+                || !Coin.supportsSymbol(listing.quoteAsset())) {
+            throw new BusinessException(
+                    ErrorCode.PAIR_SYMBOL_NOT_SUPPORTED,
+                    wanted + " is spelt with characters the system does not store");
         }
         Instant now = clock.instant();
         try {
