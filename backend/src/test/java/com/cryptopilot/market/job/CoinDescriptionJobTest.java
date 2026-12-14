@@ -114,7 +114,7 @@ class CoinDescriptionJobTest {
     }
 
     /**
-     * A pair an administrator added: its coin is described once the addition commits, after the same settling, with
+     * A pair an administrator added: its coin is described a few seconds after the addition commits, with
      * nothing retried; a rollback schedules nothing (D-168).
      */
     @Test
@@ -140,7 +140,7 @@ class CoinDescriptionJobTest {
             TransactionSynchronizationManager.clearSynchronization();
         }
         ArgumentCaptor<Runnable> run = ArgumentCaptor.forClass(Runnable.class);
-        verify(scheduler).schedule(run.capture(), eq(NOW.plus(CoinDescriptionJob.SETTLE)));
+        verify(scheduler).schedule(run.capture(), eq(NOW.plus(CoinDescriptionJob.REGISTER_SETTLE)));
         verify(descriptions, never()).retryTried();
 
         run.getValue().run();

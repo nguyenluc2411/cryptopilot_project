@@ -45,6 +45,12 @@ public class CoinDescriptionJob {
     /** How long after the last market's synchronisation the run starts. */
     static final Duration SETTLE = Duration.ofSeconds(30);
 
+    /**
+     * How long after an administrator added a pair the run starts. Its coin was written in the addition's transaction,
+     * so there is no other market to wait for; the few seconds only gather pairs added one after another (D-168).
+     */
+    static final Duration REGISTER_SETTLE = Duration.ofSeconds(3);
+
     /** How often the coins still without a logo are described again. */
     static final Duration EVERY = Duration.ofHours(1);
 
@@ -90,14 +96,15 @@ public class CoinDescriptionJob {
     }
 
     /**
-     * An administrator added a pair: its coin is described as when a pair is turned on, so the name and logo are there
-     * before it is turned on rather than {@link #SETTLE} after. A new coin has never been tried, so nothing is retried;
-     * a coin that is already described costs nothing (D-168).
+     * An administrator added a pair: its coin is described {@link #REGISTER_SETTLE} after the addition commits, so the
+     * name and logo are there seconds after adding it, before it is turned on. A new coin has never been tried, so
+     * nothing is retried; a coin that is already described costs nothing. A run pending after a synchronisation starts
+     * sooner too; a coin of a market not yet synchronised then waits for that market's own run (D-168).
      */
     @EventListener
     public void onPairRegistered(PairRegistered event) {
         // AfterCommit logs a refused schedule (shutting down); the hourly run catches up.
-        AfterCommit.run(() -> schedule(SETTLE, true));
+        AfterCommit.run(() -> schedule(REGISTER_SETTLE, true));
     }
 
     /**
