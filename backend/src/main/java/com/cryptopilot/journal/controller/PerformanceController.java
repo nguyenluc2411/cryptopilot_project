@@ -4,6 +4,7 @@ import com.cryptopilot.common.config.OpenApiConfig;
 import com.cryptopilot.journal.dto.request.PerformanceFilterRequest;
 import com.cryptopilot.journal.dto.response.EquityPointResponse;
 import com.cryptopilot.journal.dto.response.PerformanceBreakdownResponse;
+import com.cryptopilot.journal.dto.response.PerformanceInsightsResponse;
 import com.cryptopilot.journal.dto.response.PerformanceSummaryResponse;
 import com.cryptopilot.journal.service.PerformanceService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -23,9 +24,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * The performance endpoints of SCR-23 (UC-25), Trader only. The caller is the owner of every trade counted; the user
- * never comes from a parameter. All five take the same filters.
+ * never comes from a parameter. All six take the same filters.
  *
- * <p>Rule: UC-25; SRS 3.6.3; BR-42, BR-62; D-58.
+ * <p>Rule: UC-25; SRS 3.6.3; BR-42, BR-62; D-58, D-169.
  *
  * <p>Reference: Fowler, M. (2002). <i>Patterns of Enterprise Application Architecture</i>. Addison-Wesley, "Remote
  * Facade" over a "Service Layer".
@@ -96,6 +97,21 @@ public class PerformanceController {
     public List<PerformanceBreakdownResponse> byMarket(
             @AuthenticationPrincipal Jwt caller, @ParameterObject PerformanceFilterRequest filter) {
         return performance.byMarket(UUID.fromString(caller.getSubject()), filter);
+    }
+
+    @Operation(summary = "What the caller's performance means: edge, leaks, as planned vs off plan, lessons (SCR-23)")
+    @ApiResponse(
+            responseCode = "200",
+            description =
+                    "The verdict on every plan. `leaks` and `discipline` are null on a plan without"
+                            + " ADVANCED_PERFORMANCE, which gets only the first lesson and the count of the others in"
+                            + " `lessonsHidden`. Lessons come from groups of at least `lessonMinTrades` trades, costliest first")
+    @ApiResponse(responseCode = "400", description = BAD_FILTER)
+    @ApiResponse(responseCode = "401", description = NO_SESSION)
+    @GetMapping("/insights")
+    public PerformanceInsightsResponse insights(
+            @AuthenticationPrincipal Jwt caller, @ParameterObject PerformanceFilterRequest filter) {
+        return performance.insights(UUID.fromString(caller.getSubject()), filter);
     }
 
     @Operation(summary = "The caller's cumulative net P/L per exit day (SCR-23)")

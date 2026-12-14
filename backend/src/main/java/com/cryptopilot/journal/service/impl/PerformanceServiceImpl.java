@@ -1,17 +1,31 @@
 package com.cryptopilot.journal.service.impl;
 
+import com.cryptopilot.admin.SystemSettingApi;
 import com.cryptopilot.billing.EntitlementApi;
 import com.cryptopilot.billing.model.enums.Feature;
 import com.cryptopilot.journal.dto.request.PerformanceFilterRequest;
 import com.cryptopilot.journal.dto.response.EquityPointResponse;
+import com.cryptopilot.journal.dto.response.InsightBreachResponse;
+import com.cryptopilot.journal.dto.response.InsightDisciplineResponse;
+import com.cryptopilot.journal.dto.response.InsightGroupResponse;
+import com.cryptopilot.journal.dto.response.InsightLeakResponse;
+import com.cryptopilot.journal.dto.response.InsightLeaksResponse;
+import com.cryptopilot.journal.dto.response.InsightLessonResponse;
+import com.cryptopilot.journal.dto.response.InsightVerdictResponse;
 import com.cryptopilot.journal.dto.response.PerformanceAdvancedResponse;
 import com.cryptopilot.journal.dto.response.PerformanceBreakdownResponse;
+import com.cryptopilot.journal.dto.response.PerformanceInsightsResponse;
 import com.cryptopilot.journal.dto.response.PerformanceSummaryResponse;
+import com.cryptopilot.journal.model.InsightGroup;
+import com.cryptopilot.journal.model.InsightLeak;
 import com.cryptopilot.journal.model.PerformanceCounts;
 import com.cryptopilot.journal.model.PerformanceDetail;
 import com.cryptopilot.journal.model.PerformanceFilter;
 import com.cryptopilot.journal.model.PerformanceGroup;
+import com.cryptopilot.journal.model.PerformanceInsightFigures;
+import com.cryptopilot.journal.model.PerformanceLesson;
 import com.cryptopilot.journal.model.TradePeriod;
+import com.cryptopilot.journal.model.enums.PerformanceBreach;
 import com.cryptopilot.journal.model.enums.PerformanceMarket;
 import com.cryptopilot.journal.model.enums.PerformanceSource;
 import com.cryptopilot.journal.repository.PerformanceQueryRepository;
@@ -21,6 +35,7 @@ import com.cryptopilot.market.PairListing;
 import com.cryptopilot.trading.StrategyCatalog;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -35,7 +50,7 @@ import org.springframework.stereotype.Service;
  * Answers SCR-23: resolves the period with {@link TradePeriods}, applies the plan gate at request time and names the
  * groups; the figures come from SQL. A period without {@code from} starts at the first trade.
  *
- * <p>Rule: SRS 3.6.3; UC-25; BR-41, BR-42, BR-62; CR-08; D-58, D-59.
+ * <p>Rule: SRS 3.6.3; UC-25; BR-41, BR-42, BR-62, BR-69; CR-08; D-58, D-59, D-169.
  */
 @Service
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
@@ -43,10 +58,21 @@ public class PerformanceServiceImpl implements PerformanceService {
 
     private static final String UNASSIGNED = "Unassigned";
 
+    /** BR-69's threshold of a late entry, read for the insights' LATE_ENTRY breach (D-169). */
+    static final String LATE_ENTRY_R = "ENTRY_DEVIATION_CONFIRM_R";
+
+    static final String MIN_TRADES = "PERFORMANCE_MIN_TRADES";
+
+    static final String LESSON_MIN_TRADES = "PERFORMANCE_LESSON_MIN_TRADES";
+
+    /** The lessons a plan without ADVANCED_PERFORMANCE sees (D-169 (4)). */
+    private static final int FREE_LESSONS = 1;
+
     private final PerformanceQueryRepository statistics;
     private final EntitlementApi entitlements;
     private final MarketApi market;
     private final StrategyCatalog strategies;
+    private final SystemSettingApi settings;
     private final Clock clock;
 
     @Override
@@ -85,6 +111,34 @@ public class PerformanceServiceImpl implements PerformanceService {
     @Override
     public List<PerformanceBreakdownResponse> byMarket(UUID userId, PerformanceFilterRequest request) {
         return breakdown(statistics.byMarket(gated(userId, request)), Function.identity());
+    }
+
+    @Override
+    public PerformanceInsightsResponse insights(UUID userId, PerformanceFilterRequest request) {
+        TradePeriod period = TradePeriods.resolve(request.from(), request.to(), clock);
+        PerformanceFilter filter = filter(userId, request, period);
+        PerformanceInsightFigures figures = statistics.insights(filter, settings.decimal(LATE_ENTRY_R));
+        int minTrades = settings.integer(MIN_TRADES);
+        int lessonMinTrades = settings.integer(LESSON_MIN_TRADES);
+        List<InsightLessonResponse> lessons = PerformanceLessons.draw(figures, lessonMinTrades).stream()
+                .map(PerformanceServiceImpl::lesson)
+                .toList();
+        InsightVerdictResponse verdict = verdict(figures, minTrades);
+        if (!entitlements.hasFeature(userId, Feature.ADVANCED_PERFORMANCE)) {
+            List<InsightLessonResponse> shown =
+                    lessons.stream().limit(FREE_LESSONS).toList();
+            return new PerformanceInsightsResponse(
+                    period.from(),
+                    period.to(),
+                    verdict,
+                    null,
+                    null,
+                    shown,
+                    lessonMinTrades,
+                    lessons.size() - shown.size());
+        }
+        return new PerformanceInsightsResponse(
+                period.from(), period.to(), verdict, leaks(figures), discipline(figures), lessons, lessonMinTrades, 0);
     }
 
     @Override
@@ -144,6 +198,64 @@ public class PerformanceServiceImpl implements PerformanceService {
                 detail.costOfLateEntryR(),
                 detail.averageMaeR(),
                 detail.averageMfeR());
+    }
+
+    private static InsightVerdictResponse verdict(PerformanceInsightFigures figures, int minTrades) {
+        InsightGroup all = figures.all();
+        return new InsightVerdictResponse(
+                all.trades(),
+                all.tradesWithR(),
+                minTrades,
+                all.trades() >= minTrades,
+                all.winRate(),
+                figures.averageWinR(),
+                figures.averageLossR(),
+                all.expectancyR(),
+                all.netPnl());
+    }
+
+    private static InsightLeaksResponse leaks(PerformanceInsightFigures figures) {
+        return new InsightLeaksResponse(
+                figures.all().netPnl(),
+                leak(figures.lateEntry()),
+                leak(figures.lossBeyondStop()),
+                leak(figures.givebackBeforeManualClose()),
+                figures.totalFees(),
+                figures.totalFunding());
+    }
+
+    private static InsightLeakResponse leak(InsightLeak leak) {
+        return new InsightLeakResponse(leak.trades(), leak.amount(), leak.r());
+    }
+
+    private static InsightDisciplineResponse discipline(PerformanceInsightFigures figures) {
+        List<InsightBreachResponse> breaches = Arrays.stream(PerformanceBreach.values())
+                .map(breach -> new InsightBreachResponse(
+                        breach, group(figures.breaches().get(breach))))
+                .toList();
+        return new InsightDisciplineResponse(group(figures.asPlanned()), group(figures.offPlan()), breaches);
+    }
+
+    private static InsightGroupResponse group(InsightGroup group) {
+        return new InsightGroupResponse(
+                group.trades(),
+                group.wins(),
+                group.losses(),
+                group.winRate(),
+                group.netPnl(),
+                group.tradesWithR(),
+                group.expectancyR());
+    }
+
+    private static InsightLessonResponse lesson(PerformanceLesson lesson) {
+        return new InsightLessonResponse(
+                lesson.code(),
+                lesson.trades(),
+                lesson.expectancyR(),
+                lesson.baseline(),
+                lesson.baselineR(),
+                lesson.impactR(),
+                lesson.impactAmount());
     }
 
     private static List<PerformanceBreakdownResponse> breakdown(
