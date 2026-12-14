@@ -36,6 +36,14 @@ public class Coin extends BaseEntity {
     /** Longest name the column holds ({@code varchar(100)}). */
     static final int NAME_LENGTH = 100;
 
+    /**
+     * Whether a coin of this symbol can be stored: upper-case Latin letters and digits, at most the column's length.
+     * An exchange asset spelt otherwise, such as one in Chinese characters, is not supported (T-164).
+     */
+    public static boolean supportsSymbol(String symbol) {
+        return PairSymbols.follows(symbol, SYMBOL_LENGTH);
+    }
+
     /** Longest logo address the column holds ({@code varchar(500)}). */
     static final int LOGO_URL_LENGTH = 500;
 

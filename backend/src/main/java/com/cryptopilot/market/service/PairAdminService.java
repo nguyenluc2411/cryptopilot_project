@@ -46,7 +46,8 @@ public interface PairAdminService {
      * placed last in lists (UC-45).
      *
      * @throws com.cryptopilot.common.exception.BusinessException {@code PAIR_ALREADY_REGISTERED}, or
-     *     {@code PAIR_NOT_TRADING} when the exchange trades it on no market
+     *     {@code PAIR_NOT_TRADING} when the exchange trades it on no market, or {@code PAIR_SYMBOL_NOT_SUPPORTED} when it
+     *     or one of its coins is spelt with characters the system does not store
      */
     AdminPairResponse register(UUID adminId, String symbol);
 

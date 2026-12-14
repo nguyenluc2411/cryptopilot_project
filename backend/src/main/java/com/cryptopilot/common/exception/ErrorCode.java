@@ -554,6 +554,13 @@ public enum ErrorCode {
     /** The symbol to add is already a pair of the system (UC-45). Borrows MSG43 (A-38). 409: the pair exists. */
     PAIR_ALREADY_REGISTERED(HttpStatus.CONFLICT, "MSG43"),
 
+    /**
+     * The exchange trades the symbol to add, but it or one of its coins is spelt with characters the system does not
+     * store, such as Chinese characters, or is longer than the column (UC-45, T-164); nothing is written. MSG67 (A-70).
+     * 409: the request is well formed and the exchange's spelling refuses it.
+     */
+    PAIR_SYMBOL_NOT_SUPPORTED(HttpStatus.CONFLICT, "MSG67"),
+
     /** Another Academy lesson or term already has this slug (T-114). Borrows MSG43. 409: the slug is taken. */
     ACADEMY_SLUG_TAKEN(HttpStatus.CONFLICT, "MSG43"),
 
