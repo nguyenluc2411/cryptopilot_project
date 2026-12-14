@@ -8,6 +8,7 @@ import com.cryptopilot.community.dto.response.InfluencerResponse;
 import com.cryptopilot.community.dto.response.MemberCommentResponse;
 import com.cryptopilot.community.dto.response.MemberProfileResponse;
 import com.cryptopilot.community.dto.response.PostSummaryResponse;
+import com.cryptopilot.community.dto.response.SharedPlanRecordResponse;
 import com.cryptopilot.community.dto.response.TokenMentionResponse;
 import com.cryptopilot.community.model.enums.InfluencerRank;
 import com.cryptopilot.community.service.MemberService;
@@ -96,6 +97,17 @@ public class MemberController {
     @DeleteMapping(MEMBER + "/block")
     public EngagementResponse unblock(@AuthenticationPrincipal Jwt caller, @PathVariable UUID memberId) {
         return service.unblock(callerOf(caller), memberId);
+    }
+
+    @Operation(
+            summary = "How the plans a member shared went (D-165); public",
+            description = "Counts over the member's published posts that share a plan, each read now as its card"
+                    + " shows it; hidden and deleted posts are not counted. No amount, only the result in R.")
+    @ApiResponse(responseCode = "200", description = "The counts and the mean realized R of the closed plans")
+    @ApiResponse(responseCode = "404", description = "MSG41: no such member, banned, or blocking the caller")
+    @GetMapping(MEMBER + "/plan-record")
+    public SharedPlanRecordResponse planRecord(@AuthenticationPrincipal Jwt caller, @PathVariable UUID memberId) {
+        return service.planRecord(optionalCaller(caller), memberId);
     }
 
     @Operation(summary = "The coins a member's posts talk about, for Token Mentions on their page (D-99); public")

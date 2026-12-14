@@ -193,6 +193,7 @@ class OpenApiDocsTest {
             "/api/v1/community/members/{memberId}/token-mentions",
             "/api/v1/community/members/{memberId}/comments",
             "/api/v1/community/members/{memberId}/reactions",
+            "/api/v1/community/members/{memberId}/plan-record",
             "/api/v1/community/members/{memberId}/block",
             "/api/v1/community/blocks",
             "/api/v1/community/members",
@@ -265,7 +266,7 @@ class OpenApiDocsTest {
             "/api/v1/admin/packages/{packageId}/active",
             "/api/v1/admin/packages/tiers/{tier}/limits");
 
-    private static final int OPERATIONS = 291;
+    private static final int OPERATIONS = 292;
 
     @Autowired
     private MockMvc mvc;
