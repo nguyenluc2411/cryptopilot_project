@@ -30,9 +30,10 @@ cryptopilot:
       enabled: true
       login: ${RATE_LIMIT_LOGIN:100}
       auth: ${RATE_LIMIT_AUTH:200}
-      api: ${RATE_LIMIT_API:1200}
+      refresh: ${RATE_LIMIT_REFRESH:1200}
+      api: ${RATE_LIMIT_API:6000}
       paper-orders: ${RATE_LIMIT_PAPER_ORDERS:500}
-      guest: ${RATE_LIMIT_GUEST:3000}
+      guest: ${RATE_LIMIT_GUEST:6000}
       # TR-35 chart pages, per client address, signed in or not: a page the cache misses costs exchange weight.
       chart-candles: ${RATE_LIMIT_CHART_CANDLES:600}
       # TR-36 latency sample batches, per account: a client reports now and then.

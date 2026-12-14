@@ -44,10 +44,11 @@ class ProfileEdgeDefaultsTest {
         assertThat(limits.window()).hasMinutes(1);
         assertThat(limits.login()).isEqualTo(10);
         assertThat(limits.auth()).isEqualTo(20);
-        assertThat(limits.api()).isEqualTo(120);
+        assertThat(limits.refresh()).isEqualTo(120);
+        assertThat(limits.api()).isEqualTo(600);
         assertThat(limits.paperOrders()).isEqualTo(50);
         assertThat(limits.paperOrdersWindow()).hasSeconds(10);
-        assertThat(limits.guest()).isEqualTo(300);
+        assertThat(limits.guest()).isEqualTo(600);
     }
 
     @Test
@@ -55,7 +56,7 @@ class ProfileEdgeDefaultsTest {
         assertThat(rateLimits(binder("dev")).enabled()).isTrue();
         assertThat(rateLimits(binder("dev")).login()).isEqualTo(100);
         assertThat(rateLimits(binder("dev")).paperOrders()).isEqualTo(500);
-        assertThat(rateLimits(binder("dev")).guest()).isEqualTo(3000);
+        assertThat(rateLimits(binder("dev")).guest()).isEqualTo(6000);
         assertThat(rateLimits(binder()).enabled()).isFalse();
     }
 

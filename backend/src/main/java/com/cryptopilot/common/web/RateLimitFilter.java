@@ -25,6 +25,8 @@ import tools.jackson.databind.ObjectMapper;
  *
  * <ul>
  *   <li>{@code POST /api/v1/auth/login}: rule {@code login}, per client address.
+ *   <li>{@code POST /api/v1/auth/refresh}: rule {@code refresh}, per client address, instead of {@code auth}: every
+ *       page load of a signed-in browser renews its session once, and the refresh token it presents cannot be guessed.
  *   <li>Any other {@code POST /api/v1/auth/**}: rule {@code auth}, per client address.
  *   <li>{@code POST /api/v1/paper/orders} by an authenticated account: rule {@code paper-order}, per account, in its
  *       own window and instead of {@code api}, as Binance counts new orders apart from its request weight.
@@ -56,6 +58,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private static final String API = "/api/v1/";
     private static final String AUTH = "/api/v1/auth/";
     private static final String LOGIN = "/api/v1/auth/login";
+    private static final String REFRESH = "/api/v1/auth/refresh";
     private static final String PAPER_ORDERS = "/api/v1/paper/orders";
     private static final String LATENCY_SAMPLES = "/api/v1/analysis/latency-samples";
     private static final Pattern CHART_CANDLES = Pattern.compile("^/api/v1/market/[^/]+/[^/]+/chart-candles$");
@@ -70,6 +73,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             boolean enabled,
             int login,
             int auth,
+            int refresh,
             int api,
             int paperOrders,
             int guest,
@@ -82,7 +86,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private final ObjectMapper json;
 
     /**
-     * @param limiter counts the rules {@code login}, {@code auth} and {@code api}
+     * @param limiter counts every rule but {@code paper-order}
      * @param paperOrderLimiter counts the rule {@code paper-order}, which has a window of its own
      */
     public RateLimitFilter(
@@ -120,9 +124,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private Optional<Limit> limitOf(HttpServletRequest request) {
         String path = request.getRequestURI().substring(request.getContextPath().length());
         if ("POST".equals(request.getMethod()) && path.startsWith(AUTH)) {
-            return LOGIN.equals(path)
-                    ? Optional.of(new Limit("login", "ip:" + request.getRemoteAddr(), limits.login(), limiter))
-                    : Optional.of(new Limit("auth", "ip:" + request.getRemoteAddr(), limits.auth(), limiter));
+            String client = "ip:" + request.getRemoteAddr();
+            return Optional.of(
+                    switch (path) {
+                        case LOGIN -> new Limit("login", client, limits.login(), limiter);
+                        case REFRESH -> new Limit("refresh", client, limits.refresh(), limiter);
+                        default -> new Limit("auth", client, limits.auth(), limiter);
+                    });
         }
         if ("GET".equals(request.getMethod()) && CHART_CANDLES.matcher(path).matches()) {
             return Optional.of(
