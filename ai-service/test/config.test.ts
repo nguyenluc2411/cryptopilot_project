@@ -159,6 +159,28 @@ describe("wiring", () => {
     });
   });
 
+  it.each([
+    ["claude-haiku-5.5", "gemini-3.5-flash-lite"],
+    ["gemini-3.1-flash-lite", "gemini-3.1-flash-lite"],
+  ])("UC50 with %s chosen the free keys answer with %s, and say so", async (chosen, asked) => {
+    const urls: string[] = [];
+    const fetchFn = (async (input: string | URL | Request) => {
+      urls.push(String(input));
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "ok" }] } }] }));
+    }) as typeof fetch;
+
+    const answer = await createChatProvider(loadEnv(VALID), fetchFn).generateText({
+      model: chosen,
+      systemPrompt: "s",
+      turns: [{ role: "user", text: "q" }],
+      temperature: 0,
+      maxOutputTokens: 16,
+    });
+
+    expect(answer.model).toBe(asked);
+    expect(urls).toEqual([expect.stringContaining(`/models/${asked}:generateContent`)]);
+  });
+
   it("builds a limiter that queues instead of refusing", async () => {
     const limiter = createLimiter({ requestsPerMinute: 2, maxConcurrent: 1 });
 

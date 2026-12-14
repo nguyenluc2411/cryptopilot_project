@@ -69,6 +69,19 @@ describe("OpenRouterProvider", () => {
   });
 
   it.each([
+    ["haiku-test", ["anthropic/haiku-test", "google/gemini-test"]],
+    ["gemini-test", ["google/gemini-test", "anthropic/haiku-test"]],
+    ["claude-opus-5.5", ["google/gemini-test", "anthropic/haiku-test"]],
+    ["anthropic/haiku-test", ["google/gemini-test", "anthropic/haiku-test"]],
+  ])("UC50 the chosen model %s goes first, and one off the list is never asked for", async (model, models) => {
+    const { provider, calls } = openRouter(() => json(ANSWERED));
+
+    await provider.generateText({ ...CHAT, model });
+
+    expect(JSON.parse(String(calls[0]?.init.body))).toMatchObject({ models });
+  });
+
+  it.each([
     [400, "REJECTED", 0],
     [401, "REJECTED", 1],
     [402, "REJECTED", 1],

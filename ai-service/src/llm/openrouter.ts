@@ -10,7 +10,7 @@ const OUTPUT_HEADROOM = 2;
 
 export interface OpenRouterOptions {
   apiKey: string;
-  /** Tried in this order by OpenRouter itself, within one call: the next model answers when the one before fails. */
+  /** Tried by OpenRouter itself, within one call, the requested one first: the next answers when the one before fails. */
   models: readonly string[];
   baseUrl?: string;
   timeoutMs: number;
@@ -35,8 +35,9 @@ interface OpenRouterResponse {
  * OpenRouter over its OpenAI-style REST API (`/chat/completions`): the assistant's paid provider, with the
  * free Gemini keys behind it.
  *
- * The model of the request is not used: it names a Gemini model as Google spells it, while this provider has its own
- * list (`models`), spelled as OpenRouter does. There is no retry here, since OpenRouter already moves to the next host
+ * The request names its model without the maker ("claude-haiku-5.5"), as the AI configuration stores it (UC-50). It only
+ * chooses which model of the list goes first; one that is not on the list is never asked for, and leaves the list in its
+ * own order. There is no retry here, since OpenRouter already moves to the next host
  * and the next model inside the one call.
  */
 export class OpenRouterProvider implements ChatProvider {
@@ -56,7 +57,7 @@ export class OpenRouterProvider implements ChatProvider {
   /** The request body. The lowest effort every model of the list accepts: reasoning counts in `max_tokens`. */
   chatBody(request: ChatRequest): Record<string, unknown> {
     return {
-      models: this.options.models,
+      models: this.modelsFor(request.model),
       messages: [
         { role: "system", content: request.systemPrompt },
         ...request.turns.map((turn) => ({ role: turn.role, content: turn.text })),
@@ -109,6 +110,11 @@ export class OpenRouterProvider implements ChatProvider {
       outputTokens: payload.usage?.completion_tokens ?? 0,
       ...(payload.model === undefined ? {} : { model: payload.model }),
     };
+  }
+
+  private modelsFor(requested: string): string[] {
+    const chosen = this.options.models.filter((model) => model.slice(model.indexOf("/") + 1) === requested);
+    return [...chosen, ...this.options.models.filter((model) => !chosen.includes(model))];
   }
 
   private failure(status: number, error: OpenRouterError | undefined): LlmError {

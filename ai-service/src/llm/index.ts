@@ -12,6 +12,20 @@ export function createProvider(env: Env, fetchFn: typeof fetch = fetch, warn?: W
   return build(env, env.LLM_API_KEY, env.LLM_TIMEOUT_MS, true, fetchFn, warn);
 }
 
+/** What the free Gemini keys answer with when the administrator chose another maker's model. */
+export const FREE_CHAT_MODEL = "gemini-3.5-flash-lite";
+
+/** The free keys know Google's models only, and say which one answered since it may not be the one asked for. */
+function onGemini(gemini: ChatProvider): ChatProvider {
+  return {
+    name: gemini.name,
+    generateText: async (request) => {
+      const model = request.model.startsWith("gemini-") ? request.model : FREE_CHAT_MODEL;
+      return { ...(await gemini.generateText({ ...request, model })), model };
+    },
+  };
+}
+
 /**
  * The assistant's provider (NSF-16): the same model provider on its own keys, or on the shared keys when none is set.
  * With an OpenRouter key the paid models answer and the free keys are the last resort, when OpenRouter is down or its
@@ -21,9 +35,9 @@ export function createProvider(env: Env, fetchFn: typeof fetch = fetch, warn?: W
 export function createChatProvider(env: Env, fetchFn: typeof fetch = fetch, warn?: Warn): ChatProvider {
   const apiKeys = env.LLM_CHAT_API_KEY ?? env.LLM_API_KEY;
   if (env.OPENROUTER_API_KEY === undefined) {
-    return build(env, apiKeys, env.LLM_CHAT_TIMEOUT_MS, true, fetchFn, warn);
+    return onGemini(build(env, apiKeys, env.LLM_CHAT_TIMEOUT_MS, true, fetchFn, warn));
   }
-  const free = build(env, apiKeys, env.LLM_CHAT_TIMEOUT_MS, env.OPENROUTER_FIRST, fetchFn, warn);
+  const free = onGemini(build(env, apiKeys, env.LLM_CHAT_TIMEOUT_MS, env.OPENROUTER_FIRST, fetchFn, warn));
   const paid = new OpenRouterProvider({
     apiKey: env.OPENROUTER_API_KEY,
     models: env.OPENROUTER_CHAT_MODELS,

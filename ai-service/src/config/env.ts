@@ -52,7 +52,7 @@ export const EnvSchema = z.object({
     (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
     z.string().trim().optional(),
   ),
-  /** The models OpenRouter tries, in order, out of PAID_CHAT_MODELS; the model the backend sends is not used there. */
+  /** The models OpenRouter may try, out of PAID_CHAT_MODELS; the one the administrator chose goes first (UC-50). */
   OPENROUTER_CHAT_MODELS: z
     .string()
     .default(PAID_CHAT_MODELS.join(","))
