@@ -20,6 +20,7 @@ import java.util.UUID;
  * @param followedByMe whether the caller follows them; {@code false} for a Guest
  * @param blockedByMe whether the caller blocks them; {@code false} for a Guest
  * @param me whether this is the caller's own page
+ * @param administrator whether the member is an administrator, who can be neither followed nor blocked (D-125)
  * @param bio the introduction the member wrote, or {@code null}
  * @param websiteUrl the link the member gave, or {@code null}
  * @param bannerUrl the cover image of the page, or {@code null} for the default
@@ -38,6 +39,7 @@ public record MemberProfileResponse(
         boolean followedByMe,
         boolean blockedByMe,
         boolean me,
+        boolean administrator,
         String bio,
         String websiteUrl,
         String bannerUrl,

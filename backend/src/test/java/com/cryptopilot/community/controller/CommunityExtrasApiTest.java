@@ -202,6 +202,11 @@ class CommunityExtrasApiTest {
         UUID alice = account(UserRole.TRADER, "Alice");
         UUID admin = account(UserRole.ADMIN, "Moderator");
 
+        // The page says who is an administrator, so the client offers neither Follow nor Block there.
+        as(alice, get(MEMBERS + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.administrator").value(true));
+        as(alice, get(MEMBERS + alice)).andExpect(jsonPath("$.administrator").value(false));
         as(alice, post(MEMBERS + alice + "/block"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("BLOCK_SELF"));
