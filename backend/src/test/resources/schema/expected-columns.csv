@@ -74,6 +74,19 @@ ai_message,sender_role,character varying,,,NO
 ai_message,sources,jsonb,,,YES
 ai_message,updated_at,timestamp with time zone,,,NO
 ai_message,version,bigint,64,0,NO
+ai_performance_review,created_at,timestamp with time zone,,,NO
+ai_performance_review,filter_key,character varying,,,NO
+ai_performance_review,input_tokens,integer,32,0,YES
+ai_performance_review,model_name,character varying,,,YES
+ai_performance_review,output_tokens,integer,32,0,YES
+ai_performance_review,review,jsonb,,,YES
+ai_performance_review,review_id,uuid,,,NO
+ai_performance_review,review_language,character varying,,,NO
+ai_performance_review,review_status,character varying,,,NO
+ai_performance_review,trades,bigint,64,0,NO
+ai_performance_review,updated_at,timestamp with time zone,,,NO
+ai_performance_review,user_id,uuid,,,NO
+ai_performance_review,version,bigint,64,0,NO
 alert,alert_id,uuid,,,NO
 alert,alert_status,character varying,,,NO
 alert,alert_type,character varying,,,NO

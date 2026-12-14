@@ -614,6 +614,15 @@ public enum ErrorCode {
      */
     NEWS_SUMMARY_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "MSG31"),
 
+    /**
+     * The AI review of the performance was not written: no configuration is active, or the AI Service failed or did not
+     * answer in time (D-169 (5)). MSG31: the AI request failed and used no quota; the same request may succeed later.
+     */
+    AI_REVIEW_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "MSG31"),
+
+    /** An AI review of the performance was asked over filters without a closed trade (D-169 (5)). Borrows MSG43. */
+    AI_REVIEW_NO_TRADES(HttpStatus.CONFLICT, "MSG43"),
+
     /** A member cannot follow themselves (D-125). Borrows MSG43 (A-38). 409: the target refuses the request. */
     FOLLOW_SELF(HttpStatus.CONFLICT, "MSG43"),
 

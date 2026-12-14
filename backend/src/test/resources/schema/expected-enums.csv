@@ -4,6 +4,8 @@ academy_article,article_status,ck_academy_article_status,DRAFT|PUBLISHED|HIDDEN
 ai_conversation,topic,ck_ai_conversation_topic,GENERAL|MARKET|MY_TRADING
 ai_message,message_status,ck_ai_message_status,PENDING|COMPLETED|FAILED
 ai_message,sender_role,ck_ai_message_sender_role,USER|ASSISTANT
+ai_performance_review,review_language,ck_ai_performance_review_language,vi|en
+ai_performance_review,review_status,ck_ai_performance_review_status,PENDING|COMPLETED|FAILED
 alert,alert_status,ck_alert_status,ACTIVE|PAUSED|TRIGGERED|EXPIRED
 alert,alert_type,ck_alert_type,PRICE|INDICATOR
 alert,condition_operator,ck_alert_condition_operator,CROSS_ABOVE|CROSS_BELOW|GREATER_THAN|LESS_THAN
