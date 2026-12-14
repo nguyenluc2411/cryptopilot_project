@@ -482,6 +482,24 @@ class SharedPlanApiTest {
                 .andExpect(jsonPath("$.averageRealizedR").value(decimal("1.7")));
     }
 
+    @Test
+    void D165_thePlansTabOfAMember_listsOnlyTheirPostsThatShareAPlan() throws Exception {
+        UUID trader = trader("Erin");
+        UUID other = trader("Frank");
+        String withPlan = id(as(trader, post(POSTS), sharing("With a plan", plan(trader, "ACTIVE"), null)));
+        as(trader, post(POSTS), sharing("Only words", null, null)).andExpect(status().isCreated());
+        as(other, post(POSTS), sharing("Not Erin's", plan(other, "ACTIVE"), null))
+                .andExpect(status().isCreated());
+
+        mvc.perform(get(POSTS).param("author", trader.toString()).param("withPlan", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(withPlan))
+                .andExpect(jsonPath("$.items[0].plan.outcome.state").value("WAITING"));
+        mvc.perform(get(POSTS).param("author", trader.toString()))
+                .andExpect(jsonPath("$.items.length()").value(2));
+    }
+
     /**
      * An executed plan of {@code owner} whose trade closed an hour ago with {@code realized} and no fee, then shared;
      * with {@code risked} its planned risk is 10, so its R is {@code realized / 10}. With {@code beforeClose} the post
