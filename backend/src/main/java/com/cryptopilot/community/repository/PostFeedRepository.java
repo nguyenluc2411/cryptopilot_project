@@ -137,6 +137,9 @@ public class PostFeedRepository {
             where.append(" and p.market_type = :market");
             params.put("market", query.market().name());
         }
+        if (query.withPlan()) {
+            where.append(" and p.plan_id is not null");
+        }
         return page("select p.post_id" + from + where + order, "select count(*)" + from + where, params, page);
     }
 

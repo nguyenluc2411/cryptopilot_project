@@ -34,6 +34,9 @@ public interface ForumPostRepository extends Repository<ForumPost, UUID> {
     @Transactional(readOnly = true)
     boolean existsByPlanIdAndStatusNot(UUID planId, PostStatus status);
 
+    /** The posts of {@code authorId} in {@code status} that share a plan (D-165, T-156). */
+    List<ForumPost> findByAuthorIdAndStatusAndPlanIdIsNotNull(UUID authorId, PostStatus status);
+
     /** The official post with this key, or empty (UC-44). */
     @Transactional(readOnly = true)
     Optional<ForumPost> findByIdAndOfficialTrue(UUID postId);

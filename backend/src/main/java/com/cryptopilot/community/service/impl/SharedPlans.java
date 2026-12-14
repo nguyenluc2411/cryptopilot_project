@@ -3,6 +3,7 @@ package com.cryptopilot.community.service.impl;
 import com.cryptopilot.common.exception.BusinessException;
 import com.cryptopilot.common.exception.ErrorCode;
 import com.cryptopilot.community.dto.response.SharedPlanOutcomeResponse;
+import com.cryptopilot.community.dto.response.SharedPlanRecordResponse;
 import com.cryptopilot.community.dto.response.SharedPlanResponse;
 import com.cryptopilot.community.entity.ForumPost;
 import com.cryptopilot.community.model.PlanShare;
@@ -19,6 +20,7 @@ import com.cryptopilot.market.PairCoins;
 import com.cryptopilot.market.PairListing;
 import com.cryptopilot.trading.SharedPlan;
 import com.cryptopilot.trading.TradingPlanApi;
+import com.cryptopilot.trading.model.enums.CloseReason;
 import com.cryptopilot.trading.model.enums.Direction;
 import com.cryptopilot.trading.model.enums.PlanStatus;
 import com.cryptopilot.trading.model.enums.PositionStatus;
@@ -194,6 +196,75 @@ public class SharedPlans {
                                     snapshot.sharedAt())));
         }
         return shown;
+    }
+
+    /**
+     * The record of the plans {@code sharing} share (T-156): each counted by where it stands now, as its card shows it,
+     * and the mean realized R of the closed ones with a planned risk. Only a plan shared before its trade closed counts,
+     * since its result was not known when it was shared; one shared after the close is only counted apart, so sharing
+     * winners afterwards cannot dress the record up. The mean is taken over the unrounded R
+     * of each trade, then rounded, so it does not depend on how the cards round. Plans and journal are read once for
+     * all.
+     *
+     * <p>Rule: BR-42; D-165 (3); D-171.
+     */
+    SharedPlanRecordResponse record(Collection<ForumPost> sharing) {
+        List<ForumPost> withPlan =
+                sharing.stream().filter(post -> post.getPlanId() != null).toList();
+        if (withPlan.isEmpty()) {
+            return new SharedPlanRecordResponse(0, 0, 0, 0, 0, 0, 0, 0, 0, null, 0);
+        }
+        Set<UUID> planIds = withPlan.stream().map(ForumPost::getPlanId).collect(Collectors.toSet());
+        Map<UUID, PlanStatus> statuses = plans.planStatuses(planIds);
+        Map<UUID, PlanOutcome> outcomes = journal.planOutcomes(planIds);
+        long waiting = 0;
+        long open = 0;
+        long closed = 0;
+        long takeProfit = 0;
+        long stopLoss = 0;
+        long notFilled = 0;
+        long closedWithR = 0;
+        long afterClose = 0;
+        BigDecimal sumR = BigDecimal.ZERO;
+        for (ForumPost post : withPlan) {
+            PlanSnapshot snapshot = json.readValue(post.getPlanSnapshot(), PlanSnapshot.class);
+            PlanOutcome trade = outcomes.get(post.getPlanId());
+            SharedPlanOutcomeResponse shown = outcome(
+                    statuses.getOrDefault(post.getPlanId(), snapshot.statusAtShare()), trade, snapshot.sharedAt());
+            if (shown.sharedWhen() == SharedWhen.AFTER_CLOSE) {
+                afterClose++;
+                continue;
+            }
+            switch (shown.state()) {
+                case WAITING -> waiting++;
+                case OPEN -> open++;
+                case CLOSED -> closed++;
+                case CANCELLED, EXPIRED, INVALIDATED -> notFilled++;
+            }
+            if (shown.state() == SharedPlanState.CLOSED) {
+                if (shown.closeReason() == CloseReason.TAKE_PROFIT) {
+                    takeProfit++;
+                } else if (shown.closeReason() == CloseReason.STOP_LOSS) {
+                    stopLoss++;
+                }
+                if (trade.realizedR() != null) {
+                    closedWithR++;
+                    sumR = sumR.add(trade.realizedR());
+                }
+            }
+        }
+        return new SharedPlanRecordResponse(
+                withPlan.size() - afterClose,
+                waiting,
+                open,
+                closed,
+                takeProfit,
+                stopLoss,
+                closed - takeProfit - stopLoss,
+                notFilled,
+                closedWithR,
+                closedWithR == 0 ? null : sumR.divide(BigDecimal.valueOf(closedWithR), R_SCALE, RoundingMode.HALF_UP),
+                afterClose);
     }
 
     /**

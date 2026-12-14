@@ -74,9 +74,12 @@ public class PostController {
             @Parameter(description = "Search in titles and texts, 2 to 100 characters (D-99)")
                     @RequestParam(required = false)
                     String q,
+            @Parameter(description = "Only posts that share a plan, e.g. a member's Plans tab (D-165)")
+                    @RequestParam(defaultValue = "false")
+                    boolean withPlan,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer pageSize) {
-        return service.feed(callerOf(caller), tab, new FeedFilter(coin, market, author, q), page, pageSize);
+        return service.feed(callerOf(caller), tab, new FeedFilter(coin, market, author, q, withPlan), page, pageSize);
     }
 
     @Operation(summary = "The published announcements pinned above the feed, newest first (BR-61)")

@@ -63,6 +63,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 class SharedPlanApiTest {
 
     private static final String POSTS = "/api/v1/posts";
+    private static final String MEMBERS = "/api/v1/community/members/";
     private static final String ANNOUNCEMENTS = "/api/v1/admin/announcements";
 
     @Autowired
@@ -397,6 +398,134 @@ class SharedPlanApiTest {
         detail(id)
                 .andExpect(jsonPath("$.plan.stopLoss").value(decimal("90")))
                 .andExpect(jsonPath("$.plan.takeProfit").value(decimal("120")));
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // The member's record (T-156)
+    // ------------------------------------------------------------------------------------------
+
+    @Test
+    void D165_theMembersRecord_countsEachSharedPlanAsItsCardShowsIt_andLeavesHiddenAndDeletedPostsOut()
+            throws Exception {
+        UUID trader = trader("Alice");
+        closedPlan(trader, "TAKE_PROFIT", "20", true, true);
+        closedPlan(trader, "STOP_LOSS", "-10", true, true);
+        closedPlan(trader, "MANUAL", "5", true, true);
+        closedPlan(trader, "LIQUIDATION", "-30", false, true);
+        // A winner shared once its result was known: counted apart only (D-171).
+        closedPlan(trader, "TAKE_PROFIT", "40", true, false);
+        UUID waiting = plan(trader, "ACTIVE");
+        UUID cancelled = plan(trader, "ACTIVE");
+        UUID open = plan(trader, "EXECUTED");
+        filled(TradeRow.open(trader, pair, Instant.now().minus(1, ChronoUnit.HOURS))
+                .simulated(open)
+                .stop("90")
+                .risk("10")
+                .insert(sql));
+        as(trader, post(POSTS), sharing("Waiting", waiting, null)).andExpect(status().isCreated());
+        as(trader, post(POSTS), sharing("Cancelled", cancelled, null)).andExpect(status().isCreated());
+        as(trader, post(POSTS), sharing("Open trade", open, null)).andExpect(status().isCreated());
+        sql.sql("update trading_plan set plan_status = 'CANCELLED', cancelled_at = ? where plan_id = ?")
+                .params(Timestamp.from(Instant.now()), cancelled)
+                .update();
+        String hidden = id(as(trader, post(POSTS), sharing("Hidden", plan(trader, "ACTIVE"), null)));
+        String deleted = id(as(trader, post(POSTS), sharing("Deleted", plan(trader, "ACTIVE"), null)));
+        sql.sql("update forum_post set post_status = 'HIDDEN' where post_id = ?")
+                .param(UUID.fromString(hidden))
+                .update();
+        sql.sql("update forum_post set post_status = 'DELETED' where post_id = ?")
+                .param(UUID.fromString(deleted))
+                .update();
+
+        mvc.perform(get(MEMBERS + trader + "/plan-record"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.shared").value(7))
+                .andExpect(jsonPath("$.waiting").value(1))
+                .andExpect(jsonPath("$.open").value(1))
+                .andExpect(jsonPath("$.closed").value(4))
+                .andExpect(jsonPath("$.takeProfit").value(1))
+                .andExpect(jsonPath("$.stopLoss").value(1))
+                .andExpect(jsonPath("$.otherCloses").value(2))
+                .andExpect(jsonPath("$.notFilled").value(1))
+                // The liquidation had no planned risk, so no R: (2.0 - 1.0 + 0.5) / 3.
+                .andExpect(jsonPath("$.closedWithR").value(3))
+                .andExpect(jsonPath("$.averageRealizedR").value(decimal("0.5")))
+                .andExpect(jsonPath("$.sharedAfterClose").value(1));
+    }
+
+    @Test
+    void D165_aMemberWhoSharedNothing_hasAnEmptyRecord_andAnUnknownMemberIsNotFound() throws Exception {
+        UUID trader = trader("Bob");
+        as(trader, post(POSTS), sharing("No plan", null, null)).andExpect(status().isCreated());
+
+        mvc.perform(get(MEMBERS + trader + "/plan-record"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.shared").value(0))
+                .andExpect(jsonPath("$.averageRealizedR").doesNotExist());
+        mvc.perform(get(MEMBERS + UUID.randomUUID() + "/plan-record"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.messageCode").value("MSG41"));
+    }
+
+    @Test
+    void D165_theRecord_followsTheJournal_onAFundingCorrection() throws Exception {
+        UUID trader = trader("Carol");
+        UUID record = closedPlan(trader, "TAKE_PROFIT", "20", true, true);
+        mvc.perform(get(MEMBERS + trader + "/plan-record"))
+                .andExpect(jsonPath("$.averageRealizedR").value(decimal("2.0")));
+
+        sql.sql("update trading_journal set funding_fee_amount = -3 where journal_id = ?")
+                .param(record)
+                .update();
+
+        mvc.perform(get(MEMBERS + trader + "/plan-record"))
+                .andExpect(jsonPath("$.averageRealizedR").value(decimal("1.7")));
+    }
+
+    @Test
+    void D165_thePlansTabOfAMember_listsOnlyTheirPostsThatShareAPlan() throws Exception {
+        UUID trader = trader("Erin");
+        UUID other = trader("Frank");
+        String withPlan = id(as(trader, post(POSTS), sharing("With a plan", plan(trader, "ACTIVE"), null)));
+        as(trader, post(POSTS), sharing("Only words", null, null)).andExpect(status().isCreated());
+        as(other, post(POSTS), sharing("Not Erin's", plan(other, "ACTIVE"), null))
+                .andExpect(status().isCreated());
+
+        mvc.perform(get(POSTS).param("author", trader.toString()).param("withPlan", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(withPlan))
+                .andExpect(jsonPath("$.items[0].plan.outcome.state").value("WAITING"));
+        mvc.perform(get(POSTS).param("author", trader.toString()))
+                .andExpect(jsonPath("$.items.length()").value(2));
+    }
+
+    /**
+     * An executed plan of {@code owner} whose trade closed an hour ago with {@code realized} and no fee, then shared;
+     * with {@code risked} its planned risk is 10, so its R is {@code realized / 10}. With {@code beforeClose} the post
+     * says it was shared while the trade was open, 90 minutes ago. Returns the journal record.
+     */
+    private UUID closedPlan(UUID owner, String reason, String realized, boolean risked, boolean beforeClose)
+            throws Exception {
+        UUID plan = plan(owner, "EXECUTED");
+        TradeRow row = TradeRow.closed(owner, pair, Instant.now().minus(1, ChronoUnit.HOURS))
+                .simulated(plan)
+                .amounts(realized, "0")
+                .reason(reason);
+        if (risked) {
+            row.stop("90").risk("10");
+        }
+        UUID record = filled(row.insert(sql));
+        String post = id(as(owner, post(POSTS), sharing("Closed " + reason, plan, null)));
+        if (beforeClose) {
+            sql.sql("""
+                            update forum_post
+                               set plan_snapshot = jsonb_set(plan_snapshot, '{sharedAt}', to_jsonb(?::text))
+                             where post_id = ?""")
+                    .params(Instant.now().minus(90, ChronoUnit.MINUTES).toString(), UUID.fromString(post))
+                    .update();
+        }
+        return record;
     }
 
     // ------------------------------------------------------------------------------------------
