@@ -9,9 +9,10 @@ import java.util.UUID;
 import org.springframework.format.annotation.DateTimeFormat;
 
 /**
- * The trades an AI performance review is about, with the filters of SCR-23, and the language it is written in.
+ * The trades an AI performance review is about, with the filters of SCR-23, and the language it is shown in; a review
+ * is always written in both (D-173 (1)).
  *
- * <p>Rule: D-169 (5); UC-25; BR-41.
+ * <p>Rule: D-169 (5), D-173; UC-25; BR-41.
  *
  * @param from the first day of exit counted, or {@code null} from the first trade
  * @param to the first day of exit no longer counted, or {@code null} for tomorrow
@@ -39,10 +40,10 @@ public record PerformanceReviewRequest(
         @Parameter(description = "Only this pair") UUID pairId,
         @Parameter(description = "Only this strategy") UUID strategyId,
 
-        @Parameter(description = "vi or en; default vi") @Pattern(regexp = "vi|en", message = "MSG01")
+        @Parameter(description = "Language shown, vi or en; default vi") @Pattern(regexp = "vi|en", message = "MSG01")
         String language) {
 
-    /** The language the review is written in. */
+    /** The language the review is shown in. */
     public String languageOrDefault() {
         return language == null ? "vi" : language;
     }

@@ -36,10 +36,11 @@ public class PerformanceReviewController {
     private final PerformanceReviewService reviews;
 
     @Operation(
-            summary = "The review already written for these filters and trades",
-            description = "Costs nothing. The filters are those of the performance dashboard.")
-    @ApiResponse(responseCode = "200", description = "The review, `cached` true")
-    @ApiResponse(responseCode = "204", description = "No review yet for these filters, language and trades")
+            summary = "The review already written for these figures, or the latest one of these filters",
+            description = "Costs nothing. The filters are those of the performance dashboard. A review written from"
+                    + " other figures than today's comes back with `stale` true.")
+    @ApiResponse(responseCode = "200", description = "The review in the language asked for, `cached` true")
+    @ApiResponse(responseCode = "204", description = "No review in this language yet for these filters")
     @ApiResponse(responseCode = "400", description = "MSG01 / MSG15: a filter is out of its range")
     @ApiResponse(responseCode = "401", description = "MSG44: no valid session")
     @ApiResponse(responseCode = "403", description = "MSG29: the plan has no AI review (PREMIUM only)")
@@ -53,9 +54,10 @@ public class PerformanceReviewController {
 
     @Operation(
             summary = "Review the performance over these filters",
-            description = "Read back free when written already for the same filters, language and trades; otherwise"
-                    + " written now for one question of the day's AI quota (BR-50). Behaviour and risk only: every"
-                    + " point cites the codes of the figures it rests on.")
+            description = "Read back free when written already from the same figures, in either language;"
+                    + " otherwise written now, in Vietnamese and English together, for one question of the day's AI"
+                    + " quota (BR-50). Behaviour and risk only: every point cites the codes of the figures it rests"
+                    + " on.")
     @ApiResponse(responseCode = "200", description = "The review")
     @ApiResponse(responseCode = "400", description = "MSG01 / MSG15: a filter is out of its range")
     @ApiResponse(responseCode = "401", description = "MSG44: no valid session")

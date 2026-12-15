@@ -11,6 +11,7 @@ import com.cryptopilot.ai.entity.AiPerformanceReview;
 import com.cryptopilot.ai.model.PerformanceReviewAnswer;
 import com.cryptopilot.ai.model.PerformanceReviewCall;
 import com.cryptopilot.ai.model.PerformanceReviewContent;
+import com.cryptopilot.ai.model.PerformanceReviewTexts;
 import com.cryptopilot.ai.model.ReviewPoint;
 import com.cryptopilot.ai.model.enums.MessageStatus;
 import com.cryptopilot.ai.repository.AiConfigurationRepository;
@@ -52,15 +53,16 @@ import tools.jackson.databind.json.JsonMapper;
  * (MSG29). The figures are those of the performance insights over the same filters, every block included, sent as
  * aggregates under stable codes and never as trades (BR-51).
  *
- * <p>A review already written for the same filters, language and number of trades is read back and costs nothing.
- * Otherwise one is written for one question of the day's quota (BR-50): under the Trader's AI lock (D-63), in one short
- * transaction, the quota is checked and a PENDING row stored, which is what counts; the AI Service is then called
- * outside any transaction, and the row becomes COMPLETED or FAILED in another. A failure uses no quota and answers
- * MSG31. The model and the temperature are the active configuration's, never named here; the instructions are the
- * review's own. A point keeps only the codes of figures that were sent, a point left with none is dropped, and a review
- * without an action is a failure.
+ * <p>One call writes the review in Vietnamese and English (D-173 (1)). A review written from the very same figures,
+ * compared by their hash, is read back in either language and costs nothing; the newest review of the same filters is
+ * otherwise shown marked stale (D-173 (2)). A new one is written for one question of the day's quota (BR-50): under
+ * the Trader's AI lock (D-63), in one short transaction, the quota is checked and a PENDING row stored, which is what
+ * counts; the AI Service is then called outside any transaction, and the row becomes COMPLETED or FAILED in another. A
+ * failure uses no quota and answers MSG31. The model and the temperature are the active configuration's, never named
+ * here; the instructions are the review's own. A point keeps only the codes of figures that were sent, a point left
+ * with none is dropped, and a review without an action in either language is a failure.
  *
- * <p>Rule: BR-50, BR-51, BR-62; D-63, D-169 (5).
+ * <p>Rule: BR-50, BR-51, BR-62; D-63, D-169 (5), D-173.
  */
 @Service
 public class PerformanceReviewServiceImpl implements PerformanceReviewService {
@@ -112,7 +114,21 @@ public class PerformanceReviewServiceImpl implements PerformanceReviewService {
     public Optional<PerformanceReviewResponse> latest(UUID userId, PerformanceReviewRequest request) {
         entitlements.requireFeature(userId, Feature.AI_PERFORMANCE_CONTEXT);
         PerformanceReviewFacts facts = journal.performanceReviewFacts(userId, query(request));
-        return cached(userId, request, facts.trades());
+        if (facts.trades() < 1) {
+            return Optional.empty();
+        }
+        Map<String, Object> sent = ReviewFacts.of(facts);
+        Optional<PerformanceReviewResponse> current = cached(userId, request, ReviewFacts.hash(sent), facts.trades());
+        if (current.isPresent()) {
+            return current;
+        }
+        return reviews
+                .findTop10ByUserIdAndFilterKeyAndStatusOrderByCreatedAtDesc(
+                        userId, filterKey(request), MessageStatus.COMPLETED)
+                .stream()
+                .map(review -> shown(review, request.languageOrDefault(), facts.trades(), true, userId))
+                .flatMap(Optional::stream)
+                .findFirst();
     }
 
     @Override
@@ -122,7 +138,9 @@ public class PerformanceReviewServiceImpl implements PerformanceReviewService {
         if (facts.trades() < 1) {
             throw new BusinessException(ErrorCode.AI_REVIEW_NO_TRADES, "no closed trade matches the filters");
         }
-        Optional<PerformanceReviewResponse> cached = cached(userId, request, facts.trades());
+        Map<String, Object> sent = ReviewFacts.of(facts);
+        String hash = ReviewFacts.hash(sent);
+        Optional<PerformanceReviewResponse> cached = cached(userId, request, hash, facts.trades());
         if (cached.isPresent()) {
             return cached.get();
         }
@@ -130,16 +148,14 @@ public class PerformanceReviewServiceImpl implements PerformanceReviewService {
                 .findByActiveTrue()
                 .orElseThrow(
                         () -> new BusinessException(ErrorCode.AI_REVIEW_UNAVAILABLE, "no AI configuration is active"));
-        String language = request.languageOrDefault();
         UUID reviewId = readWrite.execute(status -> {
             locks.lock(AiAssistantServiceImpl.LOCK_SCOPE, userId);
             long used = messages.countQuotaUsesSince(userId, QuotaDay.start(clock.instant()));
             entitlements.checkDailyQuota(userId, Feature.AI_CHAT_DAILY, used);
-            return reviews.save(AiPerformanceReview.start(userId, filterKey(request), language, facts.trades()))
+            return reviews.save(AiPerformanceReview.start(userId, filterKey(request), hash, facts.trades()))
                     .getId();
         });
-        Map<String, Object> sent = ReviewFacts.of(facts);
-        PerformanceReviewContent content;
+        PerformanceReviewTexts texts;
         PerformanceReviewAnswer answer;
         try {
             answer = client.reviewPerformance(new PerformanceReviewCall(
@@ -147,43 +163,59 @@ public class PerformanceReviewServiceImpl implements PerformanceReviewService {
                     systemPrompt(),
                     config.getTemperature(),
                     Math.max(properties.maxOutputTokens(), config.getMaxOutputTokens()),
-                    language,
                     sent,
                     properties.timeout()));
-            content = grounded(answer.content(), sent.keySet());
+            texts = grounded(answer.texts(), sent.keySet());
         } catch (RuntimeException failure) {
             log.warn("D-169 review {} failed: {}", reviewId, failure.getMessage());
             settle(reviewId, review -> review.fail());
             throw new BusinessException(ErrorCode.AI_REVIEW_UNAVAILABLE, "the review could not be written", failure);
         }
-        String stored = json.writeValueAsString(content);
+        String stored = json.writeValueAsString(texts);
         AiPerformanceReview done = settle(
                 reviewId,
                 review -> review.complete(stored, answer.model(), answer.inputTokens(), answer.outputTokens()));
-        return response(done, content, config.getDisclaimer(), false, userId);
+        PerformanceReviewContent content = texts.in(request.languageOrDefault()).orElseThrow();
+        return response(
+                done,
+                content,
+                request.languageOrDefault(),
+                facts.trades(),
+                config.getDisclaimer(),
+                false,
+                false,
+                userId);
     }
 
-    private Optional<PerformanceReviewResponse> cached(UUID userId, PerformanceReviewRequest request, long trades) {
-        if (trades < 1) {
-            return Optional.empty();
-        }
-        return reviews.findFirstByUserIdAndFilterKeyAndLanguageAndTradesAndStatusOrderByCreatedAtDesc(
-                        userId, filterKey(request), request.languageOrDefault(), trades, MessageStatus.COMPLETED)
-                .flatMap(review -> read(review)
-                        .map(content -> response(
-                                review,
-                                content,
-                                configurations
-                                        .findByActiveTrue()
-                                        .map(AiConfiguration::getDisclaimer)
-                                        .orElse(null),
-                                true,
-                                userId)));
+    /** The review written from these very figures, in the language asked for, if there is one. */
+    private Optional<PerformanceReviewResponse> cached(
+            UUID userId, PerformanceReviewRequest request, String hash, long trades) {
+        return reviews.findFirstByUserIdAndFactsHashAndStatusOrderByCreatedAtDesc(userId, hash, MessageStatus.COMPLETED)
+                .flatMap(review -> shown(review, request.languageOrDefault(), trades, false, userId));
     }
 
-    private Optional<PerformanceReviewContent> read(AiPerformanceReview review) {
+    /** A stored review read back in {@code language}; empty when the row lacks that language or cannot be read. */
+    private Optional<PerformanceReviewResponse> shown(
+            AiPerformanceReview review, String language, long currentTrades, boolean stale, UUID userId) {
+        return read(review)
+                .flatMap(texts -> texts.in(language))
+                .map(content -> response(
+                        review,
+                        content,
+                        language,
+                        currentTrades,
+                        configurations
+                                .findByActiveTrue()
+                                .map(AiConfiguration::getDisclaimer)
+                                .orElse(null),
+                        true,
+                        stale,
+                        userId));
+    }
+
+    private Optional<PerformanceReviewTexts> read(AiPerformanceReview review) {
         try {
-            return Optional.of(json.readValue(review.getReview(), PerformanceReviewContent.class));
+            return Optional.of(json.readValue(review.getReview(), PerformanceReviewTexts.class));
         } catch (JacksonException e) {
             log.warn("D-169 review {} cannot be read back; a new one will be written", review.getId());
             return Optional.empty();
@@ -201,8 +233,11 @@ public class PerformanceReviewServiceImpl implements PerformanceReviewService {
     private PerformanceReviewResponse response(
             AiPerformanceReview review,
             PerformanceReviewContent content,
+            String language,
+            long currentTrades,
             String disclaimer,
             boolean cached,
+            boolean stale,
             UUID userId) {
         Instant createdAt = review.getCreatedAt();
         return new PerformanceReviewResponse(
@@ -212,9 +247,11 @@ public class PerformanceReviewServiceImpl implements PerformanceReviewService {
                 points(content.actions()),
                 disclaimer,
                 review.getTrades(),
-                review.getLanguage(),
+                currentTrades,
+                language,
                 createdAt,
                 cached,
+                stale,
                 assistant.quota(userId));
     }
 
@@ -222,6 +259,14 @@ public class PerformanceReviewServiceImpl implements PerformanceReviewService {
         return points.stream()
                 .map(point -> new ReviewPointResponse(point.text(), point.evidence()))
                 .toList();
+    }
+
+    /** Grounds both languages; a review that lacks one of them is a failure (D-173 (1)). */
+    static PerformanceReviewTexts grounded(PerformanceReviewTexts texts, Set<String> sent) {
+        if (texts.vi() == null || texts.en() == null) {
+            throw new IllegalStateException("the review is not written in both languages");
+        }
+        return new PerformanceReviewTexts(grounded(texts.vi(), sent), grounded(texts.en(), sent));
     }
 
     /** Keeps, in each point, only codes that were sent; drops a point left with none; refuses a review with no action. */

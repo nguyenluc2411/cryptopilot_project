@@ -676,9 +676,10 @@ cryptopilot:
       models: [gemini-3.5-flash-lite, claude-haiku-5.5]
     review:
       # D-169 (5): the AI review of the performance, written by the active configuration's model with these
-      # instructions. It costs one question of the day's quota (BR-50); the same filters and trades are read back free.
+      # instructions. It costs one question of the day's quota (BR-50); the same figures are read back free.
       prompt: classpath:prompts/performance-review.txt
-      max-output-tokens: 1500
+      # D-173 (1): one call writes the review in Vietnamese and English, so it needs about twice the tokens of one.
+      max-output-tokens: 3000
       timeout: 60s
   news:
     rss:

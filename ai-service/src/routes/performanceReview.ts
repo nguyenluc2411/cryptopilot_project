@@ -7,15 +7,18 @@ import {
   PerformanceReviewRequestSchema,
   type PerformanceReviewResponse,
   type ReviewPoint,
+  type ReviewText,
 } from "../schemas/performanceReview.js";
 import { BUDGET_HEADER, DEFAULT_CHAT_BUDGET_MS, type ChatRouteDeps } from "./chat.js";
 import { failure, invalid } from "./failures.js";
 
 /**
- * `POST /v1/performance/review` (D-169): the Trader's figures in, a review out, through the assistant's provider and
- * limiter, since a review is one of the day's questions (BR-50). The answer is checked before it leaves: it must be the
- * agreed JSON, and every point keeps only the codes the request sent, so no point cites a figure that does not exist; a
- * point left with none is dropped. An answer without an action left is a bad answer, never a review.
+ * `POST /v1/performance/review` (D-169, D-173): the Trader's figures in, the review in Vietnamese and English out,
+ * through the assistant's provider and limiter, since a review is one of the day's questions (BR-50). The answer is
+ * checked before it leaves: it must be the agreed JSON, every point keeps only the codes the request sent, so no point
+ * cites a figure that does not exist, and a point left with none is dropped. A figure code the model wrote into a text
+ * anyway is taken out of it, since the Trader reads words, not codes. An answer without an action left in either
+ * language is a bad answer, never a review.
  */
 export function registerPerformanceReview(app: FastifyInstance, deps: ChatRouteDeps): void {
   const configuredBudget = deps.budgetMs ?? DEFAULT_CHAT_BUDGET_MS;
@@ -46,22 +49,14 @@ export function registerPerformanceReview(app: FastifyInstance, deps: ChatRouteD
         return failure(reply, new LlmError("BAD_RESPONSE", "the model's answer is not a review"));
       }
       const known = new Set(Object.keys(input.facts));
-      const grounded = (points: readonly ReviewPoint[]): ReviewPoint[] =>
-        points
-          .map((point) => ({
-            text: point.text,
-            evidence: [...new Set(point.evidence.filter((code) => known.has(code)))],
-          }))
-          .filter((point) => point.evidence.length > 0);
-      const actions = grounded(answer.data.actions);
-      if (actions.length === 0) {
+      const vi = grounded(answer.data.vi, known);
+      const en = grounded(answer.data.en, known);
+      if (vi === undefined || en === undefined) {
         return failure(reply, new LlmError("BAD_RESPONSE", "no action of the review cites a figure it was given"));
       }
       const body: PerformanceReviewResponse = {
-        summary: answer.data.summary,
-        strengths: grounded(answer.data.strengths),
-        weaknesses: grounded(answer.data.weaknesses),
-        actions,
+        vi,
+        en,
         model: result.model ?? input.model,
         inputTokens: result.inputTokens,
         outputTokens: result.outputTokens,
@@ -83,6 +78,43 @@ export function registerPerformanceReview(app: FastifyInstance, deps: ChatRouteD
       throw error;
     }
   });
+}
+
+/**
+ * One language of the answer with each point's evidence cut to the codes that were sent and codes taken out of the
+ * texts; `undefined` when no action or no summary is left.
+ */
+function grounded(review: ReviewText, known: ReadonlySet<string>): ReviewText | undefined {
+  const points = (list: readonly ReviewPoint[]): ReviewPoint[] =>
+    list
+      .map((point) => ({
+        text: withoutCodes(point.text),
+        evidence: [...new Set(point.evidence.filter((code) => known.has(code)))],
+      }))
+      .filter((point) => point.text.length > 0 && point.evidence.length > 0);
+  const summary = withoutCodes(review.summary);
+  const actions = points(review.actions);
+  if (summary.length === 0 || actions.length === 0) {
+    return undefined;
+  }
+  return {
+    summary,
+    strengths: points(review.strengths),
+    weaknesses: points(review.weaknesses),
+    actions,
+  };
+}
+
+/** A figure code, upper-case words joined by underscores, with the brackets or backticks around it. */
+const CODE_IN_TEXT = /\s*[([`]?\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b[)\]`]?/g;
+
+/** The text without figure codes: "quá nhỏ (ENOUGH_TRADES)." becomes "quá nhỏ.". */
+export function withoutCodes(text: string): string {
+  return text
+    .replace(CODE_IN_TEXT, "")
+    .replace(/\s+([.,;:!?])/g, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 }
 
 function json(text: string): unknown {

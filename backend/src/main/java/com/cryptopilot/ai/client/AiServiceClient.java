@@ -9,6 +9,7 @@ import com.cryptopilot.ai.model.ChatTurn;
 import com.cryptopilot.ai.model.PerformanceReviewAnswer;
 import com.cryptopilot.ai.model.PerformanceReviewCall;
 import com.cryptopilot.ai.model.PerformanceReviewContent;
+import com.cryptopilot.ai.model.PerformanceReviewTexts;
 import com.cryptopilot.ai.model.ReviewPoint;
 import com.cryptopilot.ai.model.enums.SenderRole;
 import java.io.IOException;
@@ -122,8 +123,9 @@ public class AiServiceClient implements AutoCloseable {
     }
 
     /**
-     * {@code POST /v1/performance/review} (D-169 (5)): the Trader's figures in, a review out. The AI Service has already
-     * kept, in each point, only the codes it was sent; this reads the answer as it came.
+     * {@code POST /v1/performance/review} (D-169 (5), D-173 (1)): the Trader's figures in, the review in Vietnamese and
+     * English out. The AI Service has already kept, in each point, only the codes it was sent; this reads the answer as
+     * it came, a language it lacks being {@code null}.
      */
     public PerformanceReviewAnswer reviewPerformance(PerformanceReviewCall call) {
         requireConfigured();
@@ -132,7 +134,6 @@ public class AiServiceClient implements AutoCloseable {
         body.put("systemPrompt", call.systemPrompt());
         body.put("temperature", call.temperature().doubleValue());
         body.put("maxOutputTokens", call.maxOutputTokens());
-        body.put("language", call.language());
         body.put("facts", new TreeMap<>(call.facts()));
         JsonNode answer = post(
                 "/v1/performance/review",
@@ -140,14 +141,23 @@ public class AiServiceClient implements AutoCloseable {
                 call.timeout(),
                 Map.of(BUDGET_HEADER, Long.toString(call.timeout().toMillis())));
         return new PerformanceReviewAnswer(
-                new PerformanceReviewContent(
-                        text(answer, "summary"),
-                        points(answer.path("strengths")),
-                        points(answer.path("weaknesses")),
-                        points(answer.path("actions"))),
+                new PerformanceReviewTexts(content(answer, "vi"), content(answer, "en")),
                 answer.path("model").asString(call.model()),
                 answer.path("inputTokens").asInt(0),
                 answer.path("outputTokens").asInt(0));
+    }
+
+    /** The review in one language, or {@code null} when the answer has none. */
+    private static PerformanceReviewContent content(JsonNode answer, String language) {
+        JsonNode review = answer.path(language);
+        if (!review.isObject()) {
+            return null;
+        }
+        return new PerformanceReviewContent(
+                text(review, "summary"),
+                points(review.path("strengths")),
+                points(review.path("weaknesses")),
+                points(review.path("actions")));
     }
 
     private static List<ReviewPoint> points(JsonNode array) {
