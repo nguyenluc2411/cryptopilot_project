@@ -500,6 +500,54 @@ class SharedPlanApiTest {
                 .andExpect(jsonPath("$.items.length()").value(2));
     }
 
+    @Test
+    void D165_planFilter_ofMineTab_findsTheOwnersPostOfThatPlanOnly() throws Exception {
+        UUID trader = trader("Gina");
+        UUID other = trader("Hugo");
+        UUID shared = plan(trader, "ACTIVE");
+        UUID notShared = plan(trader, "ACTIVE");
+        String post = id(as(trader, post(POSTS), sharing("Gina's plan", shared, null)));
+        as(trader, post(POSTS), sharing("Another post", plan(trader, "ACTIVE"), null))
+                .andExpect(status().isCreated());
+
+        as(trader, get(POSTS).param("tab", "MINE").param("planId", shared.toString()), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(post));
+        as(trader, get(POSTS).param("tab", "MINE").param("planId", notShared.toString()), null)
+                .andExpect(jsonPath("$.items.length()").value(0));
+        // Another member's own posts never hold it.
+        as(other, get(POSTS).param("tab", "MINE").param("planId", shared.toString()), null)
+                .andExpect(jsonPath("$.items.length()").value(0));
+    }
+
+    @Test
+    void D165_planFilter_ofMineTab_keepsAHiddenPostAndDropsADeletedOne() throws Exception {
+        UUID trader = trader("Ines");
+        UUID plan = plan(trader, "ACTIVE");
+        String post = id(as(trader, post(POSTS), sharing("Hidden later", plan, null)));
+
+        // A hidden post still holds the plan (a second share is refused), so its owner still finds it.
+        sql.sql("update forum_post set post_status = 'HIDDEN' where post_id = ?")
+                .params(UUID.fromString(post))
+                .update();
+        as(trader, get(POSTS).param("tab", "MINE").param("planId", plan.toString()), null)
+                .andExpect(jsonPath("$.items.length()").value(1));
+
+        sql.sql("update forum_post set post_status = 'DELETED' where post_id = ?")
+                .params(UUID.fromString(post))
+                .update();
+        as(trader, get(POSTS).param("tab", "MINE").param("planId", plan.toString()), null)
+                .andExpect(jsonPath("$.items.length()").value(0));
+    }
+
+    @Test
+    void D165_planFilter_notAnId_isRefused() throws Exception {
+        UUID trader = trader("Jon");
+        as(trader, get(POSTS).param("tab", "MINE").param("planId", "not-an-id"), null)
+                .andExpect(status().isBadRequest());
+    }
+
     /**
      * An executed plan of {@code owner} whose trade closed an hour ago with {@code realized} and no fee, then shared;
      * with {@code risked} its planned risk is 10, so its R is {@code realized / 10}. With {@code beforeClose} the post
