@@ -13,9 +13,10 @@ import java.util.UUID;
  * @param author only posts of this member (D-99)
  * @param text only posts whose title or text contains this, 2 to 100 characters, case ignored (D-99)
  * @param withPlan only posts that share a plan, as the Plans tab of a member page lists them (D-165, T-157)
+ * @param planId only the post that shares this plan, as a plan's page asks whether it was shared (D-165, T-166)
  */
-public record FeedFilter(String coin, MarketType market, UUID author, String text, boolean withPlan) {
+public record FeedFilter(String coin, MarketType market, UUID author, String text, boolean withPlan, UUID planId) {
 
     /** No filter. */
-    public static final FeedFilter NONE = new FeedFilter(null, null, null, null, false);
+    public static final FeedFilter NONE = new FeedFilter(null, null, null, null, false, null);
 }

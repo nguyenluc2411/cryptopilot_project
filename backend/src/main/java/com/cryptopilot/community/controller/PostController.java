@@ -77,9 +77,15 @@ public class PostController {
             @Parameter(description = "Only posts that share a plan, e.g. a member's Plans tab (D-165)")
                     @RequestParam(defaultValue = "false")
                     boolean withPlan,
+            @Parameter(
+                            description = "Only the post that shares this plan; with tab=MINE, whether the caller has"
+                                    + " shared it (D-165, T-166)")
+                    @RequestParam(required = false)
+                    UUID planId,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer pageSize) {
-        return service.feed(callerOf(caller), tab, new FeedFilter(coin, market, author, q, withPlan), page, pageSize);
+        return service.feed(
+                callerOf(caller), tab, new FeedFilter(coin, market, author, q, withPlan, planId), page, pageSize);
     }
 
     @Operation(summary = "The published announcements pinned above the feed, newest first (BR-61)")
