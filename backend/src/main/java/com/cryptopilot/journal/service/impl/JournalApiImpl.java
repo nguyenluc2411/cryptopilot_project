@@ -6,10 +6,14 @@ import com.cryptopilot.journal.PerformanceReviewFacts;
 import com.cryptopilot.journal.PerformanceReviewQuery;
 import com.cryptopilot.journal.PlanOutcome;
 import com.cryptopilot.journal.dto.request.PerformanceFilterRequest;
+import com.cryptopilot.journal.dto.response.InsightAfterLossResponse;
 import com.cryptopilot.journal.dto.response.InsightBreachResponse;
 import com.cryptopilot.journal.dto.response.InsightDisciplineResponse;
+import com.cryptopilot.journal.dto.response.InsightEdgeResponse;
+import com.cryptopilot.journal.dto.response.InsightEdgesResponse;
 import com.cryptopilot.journal.dto.response.InsightGroupResponse;
 import com.cryptopilot.journal.dto.response.InsightLeaksResponse;
+import com.cryptopilot.journal.dto.response.InsightPreviousResponse;
 import com.cryptopilot.journal.dto.response.InsightVerdictResponse;
 import com.cryptopilot.journal.dto.response.PerformanceInsightsResponse;
 import com.cryptopilot.journal.entity.TradingJournal;
@@ -17,6 +21,7 @@ import com.cryptopilot.journal.model.PerformanceCounts;
 import com.cryptopilot.journal.model.PerformanceDetail;
 import com.cryptopilot.journal.model.PerformanceFilter;
 import com.cryptopilot.journal.model.TradePeriod;
+import com.cryptopilot.journal.model.enums.InsightDimension;
 import com.cryptopilot.journal.model.enums.PerformanceBreach;
 import com.cryptopilot.journal.model.enums.PerformanceMarket;
 import com.cryptopilot.journal.model.enums.PerformanceSource;
@@ -27,8 +32,10 @@ import com.cryptopilot.trading.TradeNetPnl;
 import com.cryptopilot.trading.model.enums.PositionStatus;
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -91,7 +98,56 @@ public class JournalApiImpl implements JournalApi {
                 insights.lessons().stream()
                         .map(lesson -> new PerformanceReviewFacts.Lesson(
                                 lesson.code(), lesson.trades(), lesson.impactAmount(), lesson.impactR()))
-                        .toList());
+                        .toList(),
+                verdict.minTrades(),
+                insights.lessonMinTrades(),
+                afterLoss(insights.afterLoss()),
+                previous(insights.previous()),
+                edges(insights.edges(), insights.lessonMinTrades()));
+    }
+
+    private static PerformanceReviewFacts.AfterLoss afterLoss(InsightAfterLossResponse afterLoss) {
+        if (afterLoss == null) {
+            return null;
+        }
+        return new PerformanceReviewFacts.AfterLoss(
+                afterLoss.windowMinutes(),
+                group(afterLoss.soonAfterLoss()),
+                group(afterLoss.otherTrades()),
+                afterLoss.riskRatio());
+    }
+
+    private static PerformanceReviewFacts.Previous previous(InsightPreviousResponse previous) {
+        if (previous == null) {
+            return null;
+        }
+        InsightVerdictResponse verdict = previous.verdict();
+        return new PerformanceReviewFacts.Previous(verdict.trades(), verdict.winRate(), verdict.expectancyR());
+    }
+
+    /** The edge groups large enough to mean something: those of at least {@code minTrades} trades (D-173 (3)). */
+    private static List<PerformanceReviewFacts.Edge> edges(InsightEdgesResponse edges, int minTrades) {
+        if (edges == null) {
+            return List.of();
+        }
+        List<PerformanceReviewFacts.Edge> kept = new ArrayList<>();
+        addEdges(kept, InsightDimension.SETUP_SCORE, edges.setupScore(), minTrades);
+        addEdges(kept, InsightDimension.DIRECTION, edges.direction(), minTrades);
+        addEdges(kept, InsightDimension.TIMEFRAME, edges.timeframe(), minTrades);
+        addEdges(kept, InsightDimension.HOUR, edges.hour(), minTrades);
+        return kept;
+    }
+
+    private static void addEdges(
+            List<PerformanceReviewFacts.Edge> kept,
+            InsightDimension dimension,
+            List<InsightEdgeResponse> groups,
+            int minTrades) {
+        for (InsightEdgeResponse edge : groups) {
+            if (edge.figures().trades() >= minTrades) {
+                kept.add(new PerformanceReviewFacts.Edge(dimension, edge.key(), group(edge.figures())));
+            }
+        }
     }
 
     private static PerformanceReviewFacts.Group group(InsightGroupResponse group) {

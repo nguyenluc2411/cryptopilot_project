@@ -17,6 +17,7 @@ import com.cryptopilot.ai.client.AiServiceClient;
 import com.cryptopilot.ai.model.PerformanceReviewAnswer;
 import com.cryptopilot.ai.model.PerformanceReviewCall;
 import com.cryptopilot.ai.model.PerformanceReviewContent;
+import com.cryptopilot.ai.model.PerformanceReviewTexts;
 import com.cryptopilot.ai.model.ReviewPoint;
 import com.cryptopilot.auth.config.JwtConfig;
 import com.cryptopilot.journal.TradeRow;
@@ -25,6 +26,8 @@ import com.cryptopilot.support.TestcontainersConfig;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
@@ -61,13 +64,19 @@ class PerformanceReviewApiTest {
     private static final String PRO_MONTHLY = "019b76da-a800-7002-8000-000000000002";
     private static final String PREMIUM_MONTHLY = "019b76da-a800-7002-8000-000000000004";
 
-    private static final PerformanceReviewContent WRITTEN = new PerformanceReviewContent(
-            "Ba lệnh, kỳ vọng dương.",
-            List.of(new ReviewPoint("Thắng nhiều hơn thua.", List.of("WIN_RATE_PCT"))),
-            List.of(new ReviewPoint("Một điểm không có số liệu.", List.of("MADE_UP"))),
-            List.of(
-                    new ReviewPoint("Giữ nguyên SL.", List.of("EXPECTANCY_R", "MADE_UP")),
-                    new ReviewPoint("Ghi nhật ký mỗi lệnh.", List.of("TRADES"))));
+    private static final PerformanceReviewTexts WRITTEN = new PerformanceReviewTexts(
+            new PerformanceReviewContent(
+                    "Ba lệnh, kỳ vọng dương.",
+                    List.of(new ReviewPoint("Thắng nhiều hơn thua.", List.of("WIN_RATE_PCT"))),
+                    List.of(new ReviewPoint("Một điểm không có số liệu.", List.of("MADE_UP"))),
+                    List.of(
+                            new ReviewPoint("Giữ nguyên SL.", List.of("EXPECTANCY_R", "MADE_UP")),
+                            new ReviewPoint("Ghi nhật ký mỗi lệnh.", List.of("TRADES")))),
+            new PerformanceReviewContent(
+                    "Three trades, positive expectancy.",
+                    List.of(new ReviewPoint("More wins than losses.", List.of("WIN_RATE_PCT"))),
+                    List.of(),
+                    List.of(new ReviewPoint("When a trade is open, keep its SL.", List.of("EXPECTANCY_R")))));
 
     @Autowired
     private MockMvc mvc;
@@ -150,8 +159,10 @@ class PerformanceReviewApiTest {
                 .andExpect(jsonPath("$.actions.length()").value(2))
                 .andExpect(jsonPath("$.actions[0].evidence.length()").value(1))
                 .andExpect(jsonPath("$.trades").value(3))
+                .andExpect(jsonPath("$.currentTrades").value(3))
                 .andExpect(jsonPath("$.language").value("vi"))
                 .andExpect(jsonPath("$.cached").value(false))
+                .andExpect(jsonPath("$.stale").value(false))
                 .andExpect(jsonPath("$.disclaimer").isNotEmpty())
                 .andExpect(jsonPath("$.quota.used").value(1));
 
@@ -159,12 +170,20 @@ class PerformanceReviewApiTest {
         verify(client).reviewPerformance(sent.capture());
         PerformanceReviewCall call = sent.getValue();
         assertThat(call.model()).as("the active configuration's model").isEqualTo(activeModel());
-        assertThat(call.language()).isEqualTo("vi");
+        assertThat(call.maxOutputTokens())
+                .as("both languages in one call (D-173)")
+                .isGreaterThanOrEqualTo(3000);
         assertThat(call.facts())
                 .containsEntry("TRADES", 3L)
                 .containsEntry("WIN_RATE_PCT", "66.7")
                 .containsEntry("NET_PNL", "25.00")
-                .containsKeys("EXPECTANCY_R", "AS_PLANNED_TRADES", "BREACH_MANUAL_CLOSE_TRADES");
+                .containsKeys(
+                        "EXPECTANCY_R",
+                        "AS_PLANNED_TRADES",
+                        "BREACH_MANUAL_CLOSE_TRADES",
+                        "MIN_TRADES",
+                        "AFTER_LOSS_TRADES",
+                        "NOT_AFTER_LOSS_TRADES");
         assertThat(call.facts().keySet()).allMatch(code -> code.matches("[A-Z][A-Z0-9_]+"));
         assertThat(call.facts().values().toString())
                 .as("no pair, id or note leaves (BR-51)")
@@ -175,10 +194,16 @@ class PerformanceReviewApiTest {
                         .query(String.class)
                         .single())
                 .isEqualTo("COMPLETED");
+        assertThat(sql.sql("select count(*) from ai_performance_review where user_id = ?")
+                        .param(premium)
+                        .query(Long.class)
+                        .single())
+                .as("one row for both languages")
+                .isEqualTo(1);
     }
 
     @Test
-    void D169_theSameFiltersAndTrades_areReadBackFree_andAnotherLanguageIsNotYetWritten() throws Exception {
+    void D173_theOtherLanguage_isReadBackFreeFromTheSameReview() throws Exception {
         trades();
         when(client.reviewPerformance(any())).thenReturn(new PerformanceReviewAnswer(WRITTEN, "gemini-test", 1, 1));
         as(premium, get(REVIEW)).andExpect(status().isNoContent());
@@ -188,15 +213,71 @@ class PerformanceReviewApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.cached").value(true))
                 .andExpect(jsonPath("$.quota.used").value(1));
-        as(premium, get(REVIEW))
+        as(premium, get(REVIEW + "&language=en"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.cached").value(true));
-        as(premium, get(REVIEW + "&language=en")).andExpect(status().isNoContent());
+                .andExpect(jsonPath("$.summary").value("Three trades, positive expectancy."))
+                .andExpect(jsonPath("$.language").value("en"))
+                .andExpect(jsonPath("$.cached").value(true))
+                .andExpect(jsonPath("$.stale").value(false));
+        as(premium, post(REVIEW + "&language=en"))
+                .andExpect(jsonPath("$.cached").value(true))
+                .andExpect(jsonPath("$.quota.used").value(1));
         verify(client, times(1)).reviewPerformance(any());
     }
 
     @Test
-    void D169_aNewTrade_writesANewReview() throws Exception {
+    void D173_theSameFiguresUnderOtherFilters_areReadBackFree() throws Exception {
+        trades();
+        when(client.reviewPerformance(any())).thenReturn(new PerformanceReviewAnswer(WRITTEN, "gemini-test", 1, 1));
+        as(premium, post(REVIEW)).andExpect(status().isOk());
+
+        as(premium, post(REVIEW + "&to=" + LocalDate.now(ZoneOffset.ofHours(7)).plusDays(3)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cached").value(true))
+                .andExpect(jsonPath("$.quota.used").value(1));
+        verify(client, times(1)).reviewPerformance(any());
+    }
+
+    @Test
+    void D173_aRowWrittenBeforeT165_isShownStale_inItsOwnLanguageOnly() throws Exception {
+        trades();
+        Timestamp at = Timestamp.from(Instant.now().minus(2, ChronoUnit.DAYS));
+        sql.sql("""
+                        insert into ai_performance_review (review_id, user_id, filter_key, trades, review_status,
+                                                           review, created_at, updated_at, version)
+                        values (?, ?, ?, 2, 'COMPLETED', cast(? as jsonb), ?, ?, 0)""")
+                .params(UUID.randomUUID(), premium, "from=-;to=-;market=ALL;source=ALL;pair=-;strategy=-", """
+                        {"vi":{"summary":"Bản cũ.","strengths":[],"weaknesses":[],
+                               "actions":[{"text":"Giữ SL.","evidence":["TRADES"]}]}}""", at, at)
+                .update();
+
+        as(premium, get(REVIEW))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary").value("Bản cũ."))
+                .andExpect(jsonPath("$.trades").value(2))
+                .andExpect(jsonPath("$.currentTrades").value(3))
+                .andExpect(jsonPath("$.stale").value(true));
+        as(premium, get(REVIEW + "&language=en")).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void D173_rowsWrittenBeforeT165InEachLanguage_showTheNewestOneOfTheLanguageAsked() throws Exception {
+        trades();
+        String filter = "from=-;to=-;market=ALL;source=ALL;pair=-;strategy=-";
+        oldReview(filter, "vi", "Bản tiếng Việt.", Instant.now().minus(3, ChronoUnit.HOURS));
+        oldReview(filter, "en", "The English one.", Instant.now().minus(2, ChronoUnit.HOURS));
+
+        as(premium, get(REVIEW))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary").value("Bản tiếng Việt."))
+                .andExpect(jsonPath("$.stale").value(true));
+        as(premium, get(REVIEW + "&language=en"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary").value("The English one."));
+    }
+
+    @Test
+    void D173_aNewTrade_marksTheReviewStale_andWritingAgainUsesAQuestion() throws Exception {
         UUID pair = trades();
         when(client.reviewPerformance(any())).thenReturn(new PerformanceReviewAnswer(WRITTEN, "gemini-test", 1, 1));
         as(premium, post(REVIEW)).andExpect(status().isOk());
@@ -204,9 +285,15 @@ class PerformanceReviewApiTest {
                 .amounts("5", "0")
                 .insert(sql);
 
+        as(premium, get(REVIEW))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.trades").value(3))
+                .andExpect(jsonPath("$.currentTrades").value(4))
+                .andExpect(jsonPath("$.stale").value(true));
         as(premium, post(REVIEW))
                 .andExpect(jsonPath("$.trades").value(4))
                 .andExpect(jsonPath("$.cached").value(false))
+                .andExpect(jsonPath("$.stale").value(false))
                 .andExpect(jsonPath("$.quota.used").value(2));
     }
 
@@ -232,7 +319,9 @@ class PerformanceReviewApiTest {
         trades();
         PerformanceReviewContent ungrounded = new PerformanceReviewContent(
                 "Mua thêm.", List.of(), List.of(), List.of(new ReviewPoint("Mua BTC.", List.of("BTC_PRICE"))));
-        when(client.reviewPerformance(any())).thenReturn(new PerformanceReviewAnswer(ungrounded, "gemini-test", 1, 1));
+        when(client.reviewPerformance(any()))
+                .thenReturn(new PerformanceReviewAnswer(
+                        new PerformanceReviewTexts(WRITTEN.vi(), ungrounded), "gemini-test", 1, 1));
 
         as(premium, post(REVIEW))
                 .andExpect(status().isServiceUnavailable())
@@ -288,6 +377,22 @@ class PerformanceReviewApiTest {
                 .amounts("-5", "0")
                 .insert(sql);
         return pair;
+    }
+
+    private void oldReview(String filterKey, String language, String summary, Instant at) {
+        sql.sql("""
+                        insert into ai_performance_review (review_id, user_id, filter_key, trades, review_status,
+                                                           review, created_at, updated_at, version)
+                        values (?, ?, ?, 2, 'COMPLETED', jsonb_build_object(?, cast(? as jsonb)), ?, ?, 0)""")
+                .params(
+                        UUID.randomUUID(),
+                        premium,
+                        filterKey,
+                        language,
+                        "{\"summary\":\"" + summary + "\",\"actions\":[{\"text\":\"x\",\"evidence\":[\"TRADES\"]}]}",
+                        Timestamp.from(at),
+                        Timestamp.from(at))
+                .update();
     }
 
     private String activeModel() {

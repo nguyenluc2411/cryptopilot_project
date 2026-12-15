@@ -1,8 +1,13 @@
 import { z } from "zod";
 
-/** The most figures one review is grounded in; the backend sends about thirty. */
-export const MAX_FACTS = 60;
+/**
+ * The most figures one review is grounded in. The backend sends about fifty, and up to some 140 when every edge group
+ * of D-173 reaches its minimum sample.
+ */
+export const MAX_FACTS = 160;
+/** A review is written in both languages of the platform in one call (D-173). */
 export const LANGUAGES = ["vi", "en"] as const;
+export type ReviewLanguage = (typeof LANGUAGES)[number];
 
 /** A figure's code: upper-case words joined by underscores, as the backend names them. */
 const FactCode = z.string().regex(/^[A-Z][A-Z0-9_]{1,63}$/, "must be a figure code");
@@ -18,7 +23,6 @@ export const PerformanceReviewRequestSchema = z
     systemPrompt: z.string().min(1).max(20_000),
     temperature: z.number().min(0).max(2),
     maxOutputTokens: z.number().int().min(16).max(8_192),
-    language: z.enum(LANGUAGES),
     facts: z
       .record(FactCode, z.union([z.string().max(64), z.number(), z.boolean()]))
       .refine((value) => Object.keys(value).length >= 1, {
@@ -37,21 +41,29 @@ const Point = z.object({
   evidence: z.array(z.string()).max(6).default([]),
 });
 
-/** What the model must write: a summary, strengths, weaknesses and three actions, each point citing figure codes. */
-export const PerformanceReviewAnswerSchema = z.object({
+/** One language of the review: a summary, strengths, weaknesses and three actions, each point citing figure codes. */
+const Review = z.object({
   summary: z.string().trim().min(1).max(1_200),
   strengths: z.array(Point).max(3).default([]),
   weaknesses: z.array(Point).max(3).default([]),
   actions: z.array(Point).min(1).max(3),
 });
 
+/** What the model must write: the same review in Vietnamese and in English (D-173). */
+export const PerformanceReviewAnswerSchema = z.object({ vi: Review, en: Review });
+
 export type ReviewPoint = { text: string; evidence: string[] };
 
-export interface PerformanceReviewResponse {
+export interface ReviewText {
   summary: string;
   strengths: ReviewPoint[];
   weaknesses: ReviewPoint[];
   actions: ReviewPoint[];
+}
+
+export interface PerformanceReviewResponse {
+  vi: ReviewText;
+  en: ReviewText;
   model: string;
   inputTokens: number;
   outputTokens: number;

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.cryptopilot.ai.dto.request.PerformanceReviewRequest;
 import com.cryptopilot.ai.model.PerformanceReviewContent;
+import com.cryptopilot.ai.model.PerformanceReviewTexts;
 import com.cryptopilot.ai.model.ReviewPoint;
 import com.cryptopilot.journal.model.enums.PerformanceMarket;
 import com.cryptopilot.journal.model.enums.PerformanceSource;
@@ -45,6 +46,32 @@ class PerformanceReviewServiceImplTest {
 
         assertThatThrownBy(() -> PerformanceReviewServiceImpl.grounded(written, SENT))
                 .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void D173_bothLanguagesAreGrounded_andAReviewLackingOneIsRefused() {
+        PerformanceReviewContent vi = new PerformanceReviewContent(
+                "Tóm tắt.", List.of(), List.of(), List.of(new ReviewPoint("Giữ SL.", List.of("TRADES", "MADE_UP"))));
+        PerformanceReviewContent en = new PerformanceReviewContent(
+                "Summary.", List.of(), List.of(), List.of(new ReviewPoint("Keep the SL.", List.of("TRADES"))));
+
+        PerformanceReviewTexts kept = PerformanceReviewServiceImpl.grounded(new PerformanceReviewTexts(vi, en), SENT);
+
+        assertThat(kept.in("vi").orElseThrow().actions())
+                .containsExactly(new ReviewPoint("Giữ SL.", List.of("TRADES")));
+        assertThat(kept.in("en").orElseThrow().summary()).isEqualTo("Summary.");
+        assertThatThrownBy(() -> PerformanceReviewServiceImpl.grounded(new PerformanceReviewTexts(vi, null), SENT))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void D173_aRowWrittenBeforeT165_hasOnlyItsOwnLanguage() {
+        PerformanceReviewContent vi = new PerformanceReviewContent("Tóm tắt.", List.of(), List.of(), List.of());
+
+        PerformanceReviewTexts old = new PerformanceReviewTexts(vi, null);
+
+        assertThat(old.in("vi")).contains(vi);
+        assertThat(old.in("en")).isEmpty();
     }
 
     @Test

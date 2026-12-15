@@ -11,9 +11,10 @@ class AiPerformanceReviewTest {
 
     @Test
     void BR50_aReviewStartsPending_andCompletesWithItsTextAndTokens() {
-        AiPerformanceReview review = AiPerformanceReview.start(UUID.randomUUID(), "key", "vi", 3);
+        AiPerformanceReview review = AiPerformanceReview.start(UUID.randomUUID(), "key", "hash", 3);
 
         assertThat(review.getStatus()).isEqualTo(MessageStatus.PENDING);
+        assertThat(review.getFactsHash()).isEqualTo("hash");
         review.complete("{\"summary\":\"ok\"}", "gemini-test", 10, 5);
 
         assertThat(review.getStatus()).isEqualTo(MessageStatus.COMPLETED);
@@ -24,7 +25,7 @@ class AiPerformanceReviewTest {
 
     @Test
     void BR50_onlyAPendingReview_isDecided() {
-        AiPerformanceReview review = AiPerformanceReview.start(UUID.randomUUID(), "key", "en", 1);
+        AiPerformanceReview review = AiPerformanceReview.start(UUID.randomUUID(), "key", "hash", 1);
         review.fail();
 
         assertThat(review.getStatus()).isEqualTo(MessageStatus.FAILED);
@@ -34,7 +35,7 @@ class AiPerformanceReviewTest {
 
     @Test
     void D169_aReviewIsAboutAtLeastOneTrade() {
-        assertThatThrownBy(() -> AiPerformanceReview.start(UUID.randomUUID(), "key", "vi", 0))
+        assertThatThrownBy(() -> AiPerformanceReview.start(UUID.randomUUID(), "key", "hash", 0))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 }

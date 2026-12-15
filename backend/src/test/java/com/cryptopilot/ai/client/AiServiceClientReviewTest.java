@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.cryptopilot.ai.AiServiceException;
 import com.cryptopilot.ai.model.PerformanceReviewAnswer;
 import com.cryptopilot.ai.model.PerformanceReviewCall;
+import com.cryptopilot.ai.model.PerformanceReviewContent;
 import com.cryptopilot.ai.model.ReviewPoint;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -58,11 +59,13 @@ class AiServiceClientReviewTest {
     }
 
     @Test
-    void D169_theCallCarriesTheConfigurationTheLanguageAndTheFigures_andTheReviewIsRead() {
+    void D173_theCallCarriesTheConfigurationAndTheFigures_andTheReviewIsReadInBothLanguages() {
         answer.set("""
-                {"summary":"Kỳ vọng âm.","strengths":[],
-                 "weaknesses":[{"text":"Nới SL.","evidence":["LESSON_STOP_WIDENED_AMOUNT"]}],
-                 "actions":[{"text":"Giữ SL.","evidence":["LESSON_STOP_WIDENED_AMOUNT","EXPECTANCY_R"]}],
+                {"vi":{"summary":"Kỳ vọng âm.","strengths":[],
+                       "weaknesses":[{"text":"Nới SL.","evidence":["LESSON_STOP_WIDENED_AMOUNT"]}],
+                       "actions":[{"text":"Giữ SL.","evidence":["LESSON_STOP_WIDENED_AMOUNT","EXPECTANCY_R"]}]},
+                 "en":{"summary":"Negative expectancy.","strengths":[],"weaknesses":[],
+                       "actions":[{"text":"Keep the SL.","evidence":["EXPECTANCY_R"]}]},
                  "model":"google/gemini-test","inputTokens":900,"outputTokens":300}""");
 
         PerformanceReviewAnswer result;
@@ -70,28 +73,39 @@ class AiServiceClientReviewTest {
             result = client.reviewPerformance(call());
         }
 
-        assertThat(result.content().summary()).isEqualTo("Kỳ vọng âm.");
-        assertThat(result.content().strengths()).isEmpty();
-        assertThat(result.content().weaknesses())
-                .containsExactly(new ReviewPoint("Nới SL.", List.of("LESSON_STOP_WIDENED_AMOUNT")));
-        assertThat(result.content().actions().getFirst().evidence())
-                .containsExactly("LESSON_STOP_WIDENED_AMOUNT", "EXPECTANCY_R");
+        PerformanceReviewContent vi = result.texts().vi();
+        assertThat(vi.summary()).isEqualTo("Kỳ vọng âm.");
+        assertThat(vi.strengths()).isEmpty();
+        assertThat(vi.weaknesses()).containsExactly(new ReviewPoint("Nới SL.", List.of("LESSON_STOP_WIDENED_AMOUNT")));
+        assertThat(vi.actions().getFirst().evidence()).containsExactly("LESSON_STOP_WIDENED_AMOUNT", "EXPECTANCY_R");
+        assertThat(result.texts().en().summary()).isEqualTo("Negative expectancy.");
         assertThat(result.model()).isEqualTo("google/gemini-test");
         assertThat(result.inputTokens()).isEqualTo(900);
         assertThat(budgetSeen.get()).isEqualTo("5000");
         JsonNode sent = json.readTree(bodySeen.get());
         assertThat(sent.path("model").asString()).isEqualTo("gemini-test");
-        assertThat(sent.path("language").asString()).isEqualTo("en");
+        assertThat(sent.has("language")).as("both languages are written").isFalse();
         assertThat(sent.path("temperature").asDouble()).isEqualTo(0.3);
-        assertThat(sent.path("maxOutputTokens").asInt()).isEqualTo(1500);
+        assertThat(sent.path("maxOutputTokens").asInt()).isEqualTo(3000);
         assertThat(sent.path("facts").path("TRADES").asLong()).isEqualTo(24);
         assertThat(sent.path("facts").path("EXPECTANCY_R").asString()).isEqualTo("-0.36");
         assertThat(sent.has("trades")).isFalse();
     }
 
     @Test
+    void D173_aLanguageTheAnswerLacks_isNull() {
+        answer.set("""
+                {"vi":{"summary":"Kỳ vọng âm.","actions":[{"text":"Giữ SL.","evidence":["TRADES"]}]},
+                 "model":"m","inputTokens":1,"outputTokens":1}""");
+
+        try (AiServiceClient client = client()) {
+            assertThat(client.reviewPerformance(call()).texts().en()).isNull();
+        }
+    }
+
+    @Test
     void D169_anAnswerWithoutASummary_isABadAnswer() {
-        answer.set("{\"actions\":[]}");
+        answer.set("{\"vi\":{\"actions\":[]},\"model\":\"m\"}");
 
         try (AiServiceClient client = client()) {
             assertThatThrownBy(() -> client.reviewPerformance(call()))
@@ -119,8 +133,7 @@ class AiServiceClientReviewTest {
                 "gemini-test",
                 "Review the habits.",
                 new BigDecimal("0.3"),
-                1500,
-                "en",
+                3000,
                 Map.of("TRADES", 24L, "EXPECTANCY_R", "-0.36"),
                 Duration.ofSeconds(5));
     }
