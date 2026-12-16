@@ -23,7 +23,8 @@ import java.time.Instant;
  *
  * @param accessToken the signed JWT to send as {@code Authorization: Bearer ...}
  * @param accessTokenExpiresAt when it stops being accepted
- * @param refreshToken the value to present in order to obtain the next pair
+ * @param refreshToken the value to present in order to obtain the next pair; null for the web client, which
+ *     receives it in an {@code HttpOnly} cookie instead (D-174)
  * @param refreshTokenExpiresAt when that stops working
  * @param role the role the account holds, which decides where the client goes next
  */
