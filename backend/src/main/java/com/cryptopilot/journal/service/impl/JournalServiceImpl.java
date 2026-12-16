@@ -1,5 +1,6 @@
 package com.cryptopilot.journal.service.impl;
 
+import com.cryptopilot.admin.SystemSettingApi;
 import com.cryptopilot.common.exception.ResourceNotFoundException;
 import com.cryptopilot.common.web.PageResponse;
 import com.cryptopilot.common.web.Paging;
@@ -9,10 +10,13 @@ import com.cryptopilot.journal.dto.response.JournalEntryDetailResponse;
 import com.cryptopilot.journal.dto.response.JournalEntryResponse;
 import com.cryptopilot.journal.entity.TradingJournal;
 import com.cryptopilot.journal.model.JournalListQuery;
+import com.cryptopilot.journal.model.LessonTradePage;
+import com.cryptopilot.journal.model.PerformanceFilter;
 import com.cryptopilot.journal.model.TradePeriod;
 import com.cryptopilot.journal.model.enums.PerformanceMarket;
 import com.cryptopilot.journal.model.enums.PerformanceSource;
 import com.cryptopilot.journal.model.enums.TradeSource;
+import com.cryptopilot.journal.repository.PerformanceQueryRepository;
 import com.cryptopilot.journal.repository.TradingJournalRepository;
 import com.cryptopilot.journal.service.JournalService;
 import com.cryptopilot.market.ClosedCandleIndicators;
@@ -29,10 +33,13 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
 /**
@@ -42,7 +49,8 @@ import org.springframework.stereotype.Service;
  * an OPEN trade has. Ownership is part of the lookup of one trade: another Trader's is "not found" (MSG41) rather than
  * "forbidden", which would confirm that the id exists.
  *
- * <p>Rule: SRS 3.6.1; UC-22; BR-38, BR-41, BR-42; D-97 and its note of 2026-10-24; D-138, D-139, D-140; CR-04, CR-08.
+ * <p>Rule: SRS 3.6.1; UC-22; BR-38, BR-41, BR-42; D-97 and its note of 2026-10-24; D-138, D-139, D-140, D-172; CR-04,
+ * CR-08.
  */
 @Service
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
@@ -53,11 +61,16 @@ public class JournalServiceImpl implements JournalService {
 
     private final TradingJournalRepository journal;
     private final StrategyCatalog strategies;
+    private final PerformanceQueryRepository statistics;
+    private final SystemSettingApi settings;
     private final Clock clock;
 
     @Override
     public PageResponse<JournalEntryResponse> list(UUID userId, JournalListQuery query) {
         TradePeriod period = TradePeriods.resolve(query.from(), query.to(), clock);
+        if (query.lesson() != null) {
+            return lessonTrades(userId, query, period);
+        }
         Page<TradingJournal> records = journal.search(
                 userId,
                 query.status() == null
@@ -76,6 +89,41 @@ public class JournalServiceImpl implements JournalService {
                 Paging.of(query.page(), query.pageSize()));
         Map<UUID, String> names = strategies.names(strategyIds(records.getContent()));
         return PageResponse.of(records, record -> entry(record, names));
+    }
+
+    /**
+     * The trades a lesson counts, read as the performance insights read them: closed, by exit time, SIMULATED unless
+     * another source is asked for; an OPEN status matches nothing (D-172).
+     */
+    private PageResponse<JournalEntryResponse> lessonTrades(UUID userId, JournalListQuery query, TradePeriod period) {
+        PageRequest paging = Paging.of(query.page(), query.pageSize());
+        if (query.status() == PositionStatus.OPEN) {
+            return PageResponse.of(
+                    new PageImpl<TradingJournal>(List.of(), paging, 0), record -> entry(record, Map.of()));
+        }
+        PerformanceFilter filter = new PerformanceFilter(
+                userId,
+                period.start(),
+                period.end(),
+                query.market() != null ? query.market() : PerformanceMarket.ALL,
+                query.source() != null ? query.source() : PerformanceSource.SIMULATED,
+                query.pairId(),
+                query.strategyId());
+        LessonTradePage found = statistics.lessonTrades(
+                filter,
+                query.lesson(),
+                settings.decimal(PerformanceServiceImpl.LATE_ENTRY_R),
+                settings.integer(PerformanceServiceImpl.AFTER_LOSS_MINUTES),
+                query.result() == null ? null : query.result().getSign(),
+                paging);
+        Map<UUID, TradingJournal> byId = journal.findAllByUserIdAndIdIn(userId, found.journalIds()).stream()
+                .collect(Collectors.toMap(TradingJournal::getId, Function.identity()));
+        List<TradingJournal> records = found.journalIds().stream()
+                .map(byId::get)
+                .filter(Objects::nonNull)
+                .toList();
+        Map<UUID, String> names = strategies.names(strategyIds(records));
+        return PageResponse.of(new PageImpl<>(records, paging, found.total()), record -> entry(record, names));
     }
 
     @Override

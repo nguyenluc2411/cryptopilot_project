@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import com.cryptopilot.ai.config.AiAssistantProperties;
 import com.cryptopilot.ai.service.AiAnswerService;
 import java.time.Duration;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.scheduling.TaskScheduler;
 
@@ -19,7 +20,8 @@ class AiUnansweredQuestionJobTest {
     private final TaskScheduler scheduler = mock(TaskScheduler.class);
 
     private static AiAssistantProperties properties(boolean sweepEnabled) {
-        return new AiAssistantProperties(10, 2000, Duration.ofSeconds(60), sweepEnabled, Duration.ofSeconds(15));
+        return new AiAssistantProperties(
+                10, 2000, Duration.ofSeconds(60), sweepEnabled, Duration.ofSeconds(15), List.of("gemini-test-model"));
     }
 
     @Test

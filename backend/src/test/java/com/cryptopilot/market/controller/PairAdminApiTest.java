@@ -20,6 +20,7 @@ import com.cryptopilot.market.MarketTestData;
 import com.cryptopilot.market.client.BinanceRestClient;
 import com.cryptopilot.market.client.ExchangeSymbol;
 import com.cryptopilot.market.event.PairMarketEnabled;
+import com.cryptopilot.market.event.PairRegistered;
 import com.cryptopilot.market.job.CandleBackfillJob;
 import com.cryptopilot.market.job.MarketStreamSupervisor;
 import com.cryptopilot.market.model.enums.MarketType;
@@ -514,6 +515,90 @@ class PairAdminApiTest {
         as(admin, post(PAIRS), "{\"symbol\": \"" + base + "XYZ\"}")
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("PAIR_NOT_TRADING"));
+    }
+
+    /**
+     * An added pair is announced once, with the markets the exchange trades it on, so its candles and its coin's logo are
+     * read before it is turned on; an addition that is refused announces nothing (D-168).
+     */
+    @Test
+    void UC45_anAddedPair_isAnnouncedOnceWithItsMarkets_andARefusedOneIsNot() throws Exception {
+        String symbol = base + "USDT";
+        String spotOnly = base + "SUSDT";
+        removeAfter.add(base + "S");
+        when(exchange.spotExchangeInfo()).thenReturn(List.of(listed(symbol, null), listed(spotOnly, null)));
+        when(exchange.futuresExchangeInfo()).thenReturn(List.of(listed(symbol, "PERPETUAL")));
+
+        as(admin, post(PAIRS), "{\"symbol\": \"" + symbol + "\"}").andExpect(status().isCreated());
+        assertThat(events.stream(PairRegistered.class)).singleElement().satisfies(event -> {
+            assertThat(event.symbol()).isEqualTo(symbol);
+            assertThat(event.markets()).containsExactlyInAnyOrder(MarketType.SPOT, MarketType.FUTURES);
+        });
+        // The backfill hears it; it acts after the commit, on the scheduler (CandleBackfillJobTest).
+        verify(backfill, timeout(5_000)).onPairRegistered(any(PairRegistered.class));
+
+        events.clear();
+        as(admin, post(PAIRS), "{\"symbol\": \"" + spotOnly + "\"}").andExpect(status().isCreated());
+        assertThat(events.stream(PairRegistered.class)).singleElement().satisfies(event -> assertThat(event.markets())
+                .containsExactly(MarketType.SPOT));
+
+        events.clear();
+        as(admin, post(PAIRS), "{\"symbol\": \"" + symbol + "\"}")
+                .andExpect(jsonPath("$.code").value("PAIR_ALREADY_REGISTERED"));
+        as(admin, post(PAIRS), "{\"symbol\": \"" + base + "XYZ\"}")
+                .andExpect(jsonPath("$.code").value("PAIR_NOT_TRADING"));
+        assertThat(events.stream(PairRegistered.class)).isEmpty();
+    }
+
+    /**
+     * A symbol the exchange trades but spelt with characters the system does not store (Chinese characters, in the
+     * pair or in its coin) is still listed, so the administrator sees what the exchange has, and adding it is refused
+     * with its own message instead of failing; neither the pair nor its coin is written. A symbol longer than the
+     * column is refused by the request already (T-164).
+     */
+    @Test
+    void UC45_aSymbolTheSystemCannotStore_isListed_butRefusedWithNothingWritten() throws Exception {
+        String chinese = "\u5E01\u5B89" + base + "USDT";
+        String latinOfAChineseCoin = base + "CNUSDT";
+        String chineseCoin = "\u4EBA\u751F" + base;
+        removeAfter.add(chinese.replace("USDT", ""));
+        removeAfter.add(chineseCoin);
+        ExchangeSymbol ofChineseCoin = new ExchangeSymbol(
+                latinOfAChineseCoin,
+                ExchangeSymbol.TRADING,
+                chineseCoin,
+                "USDT",
+                null,
+                new BigDecimal("0.01"),
+                new BigDecimal("0.001"),
+                new BigDecimal("0.001"),
+                new BigDecimal("5"));
+        when(exchange.spotExchangeInfo()).thenReturn(List.of(listed(chinese, null), ofChineseCoin));
+        when(exchange.futuresExchangeInfo()).thenReturn(List.of());
+
+        as(admin, get(PAIRS + "/exchange-symbols?q=" + base))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
+        for (String symbol : List.of(chinese, latinOfAChineseCoin)) {
+            as(admin, post(PAIRS), "{\"symbol\": \"" + symbol + "\"}")
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("PAIR_SYMBOL_NOT_SUPPORTED"))
+                    .andExpect(jsonPath("$.messageCode").value("MSG67"));
+        }
+        as(admin, post(PAIRS), "{\"symbol\": \"" + base + "X".repeat(30) + "USDT\"}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.symbol").value("MSG01"));
+        assertThat(sql.sql("select count(*) from crypto_pair where symbol in (?, ?)")
+                        .params(chinese, latinOfAChineseCoin)
+                        .query(Long.class)
+                        .single())
+                .isZero();
+        assertThat(sql.sql("select count(*) from coin where symbol in (?, ?)")
+                        .params(chinese.replace("USDT", ""), chineseCoin)
+                        .query(Long.class)
+                        .single())
+                .as("no coin left behind without its pair")
+                .isZero();
     }
 
     /**

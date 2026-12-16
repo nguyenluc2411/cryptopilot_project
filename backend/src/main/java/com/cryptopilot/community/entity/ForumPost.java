@@ -22,6 +22,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import lombok.Getter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 /**
  * A community post: a title, a text, the coins it is tagged with and the market it is about (UC-27). An official post
@@ -96,6 +98,18 @@ public class ForumPost extends BaseEntity {
     @Column(name = "sentiment", length = 16)
     private PostSentiment sentiment;
 
+    /** The author's plan the post shares (D-165), or {@code null}; fixed at creation. */
+    @Column(name = "plan_id", updatable = false)
+    private UUID planId;
+
+    /**
+     * What the shared plan showed when the post was published, as JSON (D-165 (2)); {@code null} with {@link #planId}.
+     * Written once: neither an edit nor the plan changing later alters it.
+     */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "plan_snapshot", updatable = false)
+    private String planSnapshot;
+
     @ElementCollection
     @CollectionTable(name = "post_coin", joinColumns = @JoinColumn(name = "post_id"))
     @Column(name = "coin_id", nullable = false)
@@ -131,6 +145,23 @@ public class ForumPost extends BaseEntity {
         post.categorize(category);
         post.revise(title, content, marketType, coinIds);
         return post;
+    }
+
+    /**
+     * Shares one of the author's plans with the post being published (D-165): the plan and what it showed then. Only a
+     * Trader's post shares a plan, and only once, before it is first stored.
+     *
+     * @throws IllegalStateException when the post is official, already stored or already shares a plan
+     */
+    public void sharePlan(UUID planId, String snapshot) {
+        if (official) {
+            throw new IllegalStateException("an official post shares no plan");
+        }
+        if (!isNew() || this.planId != null) {
+            throw new IllegalStateException("post " + getId() + " already exists or already shares a plan");
+        }
+        this.planId = Objects.requireNonNull(planId, "planId must not be null");
+        this.planSnapshot = Objects.requireNonNull(snapshot, "snapshot must not be null");
     }
 
     /** Marks the author's stance on the market, or clears it with {@code null} (D-125). */

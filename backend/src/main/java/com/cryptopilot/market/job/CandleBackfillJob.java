@@ -6,6 +6,7 @@ import com.cryptopilot.market.config.CandleBackfillProperties;
 import com.cryptopilot.market.event.GapDetected;
 import com.cryptopilot.market.event.MarketStreamReconnected;
 import com.cryptopilot.market.event.PairMarketEnabled;
+import com.cryptopilot.market.event.PairRegistered;
 import com.cryptopilot.market.event.SymbolsSynchronised;
 import com.cryptopilot.market.model.BackfillRun;
 import com.cryptopilot.market.model.GapFill;
@@ -180,6 +181,20 @@ public class CandleBackfillJob {
     public void onPairMarketEnabled(PairMarketEnabled event) {
         if (properties.enabled()) {
             AfterCommit.run(() -> continueAt(event.market(), clock.instant().plus(ENABLE_SETTLE)));
+        }
+    }
+
+    /**
+     * An administrator added a pair: the markets the exchange trades it on are brought up to date as when a pair is
+     * turned on, so its candles are stored while it is still INACTIVE and its chart shows the moment it is turned on.
+     * Without this they waited for the turning on, or for the next hourly run. Same run, same pacing, same thread: a
+     * series already current costs nothing, so turning the pair on afterwards fetches nothing more (D-168).
+     */
+    @EventListener
+    public void onPairRegistered(PairRegistered event) {
+        if (properties.enabled()) {
+            AfterCommit.run(() -> event.markets()
+                    .forEach(market -> continueAt(market, clock.instant().plus(ENABLE_SETTLE))));
         }
     }
 

@@ -77,6 +77,7 @@ class OpenApiDocsTest {
             "/api/v1/journal/performance/by-strategy",
             "/api/v1/journal/performance/by-market",
             "/api/v1/journal/performance/equity-curve",
+            "/api/v1/journal/performance/insights",
             "/api/v1/plans/{id}/activate",
             "/api/v1/plans/{id}/cancel",
             "/api/v1/plans/{id}/close-estimate",
@@ -193,6 +194,7 @@ class OpenApiDocsTest {
             "/api/v1/community/members/{memberId}/token-mentions",
             "/api/v1/community/members/{memberId}/comments",
             "/api/v1/community/members/{memberId}/reactions",
+            "/api/v1/community/members/{memberId}/plan-record",
             "/api/v1/community/members/{memberId}/block",
             "/api/v1/community/blocks",
             "/api/v1/community/members",
@@ -245,6 +247,7 @@ class OpenApiDocsTest {
             "/api/v1/ai/conversations/{id}",
             "/api/v1/ai/conversations/{id}/messages",
             "/api/v1/ai/quota",
+            "/api/v1/ai/performance-review",
             "/api/v1/admin/ai-configurations",
             "/api/v1/admin/ai-configurations/{id}/activate",
             "/api/v1/billing/packages",
@@ -265,7 +268,7 @@ class OpenApiDocsTest {
             "/api/v1/admin/packages/{packageId}/active",
             "/api/v1/admin/packages/tiers/{tier}/limits");
 
-    private static final int OPERATIONS = 291;
+    private static final int OPERATIONS = 295;
 
     @Autowired
     private MockMvc mvc;

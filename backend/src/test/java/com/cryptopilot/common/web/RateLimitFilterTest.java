@@ -47,6 +47,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
             "cryptopilot.web.rate-limit.enabled=true",
             "cryptopilot.web.rate-limit.login=2",
             "cryptopilot.web.rate-limit.auth=3",
+            "cryptopilot.web.rate-limit.refresh=4",
             "cryptopilot.web.rate-limit.api=2",
             "cryptopilot.web.rate-limit.paper-orders=3",
             "cryptopilot.web.rate-limit.guest=2",
@@ -131,9 +132,21 @@ class RateLimitFilterTest {
         login("203.0.113.7");
 
         for (int i = 0; i < 3; i++) {
+            verifyEmail("203.0.113.7").andExpect(status().is(not(429)));
+        }
+        verifyEmail("203.0.113.7").andExpect(status().isTooManyRequests());
+    }
+
+    /** A page load renews the session: it is counted apart from the sign-up and password calls. */
+    @Test
+    void TD53_renewingASession_hasItsOwnLimit() throws Exception {
+        for (int i = 0; i < 4; i++) {
             refresh("203.0.113.7").andExpect(status().isUnauthorized());
         }
         refresh("203.0.113.7").andExpect(status().isTooManyRequests());
+
+        verifyEmail("203.0.113.7").andExpect(status().is(not(429)));
+        refresh("203.0.113.8").andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -255,6 +268,12 @@ class RateLimitFilterTest {
                 .header(HttpHeaders.AUTHORIZATION, bearer)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{}"));
+    }
+
+    private ResultActions verifyEmail(String peer) throws Exception {
+        return mvc.perform(withPeer(post("/api/v1/auth/verify-email"), peer)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"token\": \"not-a-token\"}"));
     }
 
     private ResultActions refresh(String peer) throws Exception {

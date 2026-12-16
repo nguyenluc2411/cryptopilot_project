@@ -14,12 +14,14 @@ import com.cryptopilot.community.dto.response.InfluencerResponse;
 import com.cryptopilot.community.dto.response.MemberCommentResponse;
 import com.cryptopilot.community.dto.response.MemberProfileResponse;
 import com.cryptopilot.community.dto.response.PostSummaryResponse;
+import com.cryptopilot.community.dto.response.SharedPlanRecordResponse;
 import com.cryptopilot.community.dto.response.TokenMentionResponse;
 import com.cryptopilot.community.entity.UserRelation;
 import com.cryptopilot.community.event.UserFollowed;
 import com.cryptopilot.community.model.AuthorStanding;
 import com.cryptopilot.community.model.MemberActivity;
 import com.cryptopilot.community.model.enums.InfluencerRank;
+import com.cryptopilot.community.model.enums.PostStatus;
 import com.cryptopilot.community.model.enums.RelationType;
 import com.cryptopilot.community.repository.ForumCommentRepository;
 import com.cryptopilot.community.repository.ForumPostRepository;
@@ -94,6 +96,7 @@ public class MemberServiceImpl implements MemberService {
     private final ForumCommentRepository comments;
     private final MemberPageRepository pages;
     private final PostAssembler assembler;
+    private final SharedPlans sharedPlans;
     private final MarketApi market;
     private final ApplicationEventPublisher events;
     private final Clock clock;
@@ -119,6 +122,7 @@ public class MemberServiceImpl implements MemberService {
                 caller != null
                         && relations.existsBySourceUserIdAndTargetUserIdAndType(caller, memberId, RelationType.BLOCK),
                 memberId.equals(caller),
+                users.isAdministrator(memberId),
                 member.bio(),
                 member.websiteUrl(),
                 member.bannerUrl(),
@@ -172,6 +176,13 @@ public class MemberServiceImpl implements MemberService {
                 request.getPageNumber() + 1,
                 request.getPageSize(),
                 rows.total());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public SharedPlanRecordResponse planRecord(UUID caller, UUID memberId) {
+        visibleMember(caller, memberId);
+        return sharedPlans.record(posts.findByAuthorIdAndStatusAndPlanIdIsNotNull(memberId, PostStatus.PUBLISHED));
     }
 
     @Override

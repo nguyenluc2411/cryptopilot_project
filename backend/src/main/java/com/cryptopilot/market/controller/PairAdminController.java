@@ -75,7 +75,11 @@ public class PairAdminController {
 
     @Operation(summary = "Add a pair from the exchange's symbols, INACTIVE with both markets off (UC-45)")
     @ApiResponse(responseCode = "201", description = "The pair")
-    @ApiResponse(responseCode = "409", description = "MSG43: already a pair, or the exchange trades it nowhere")
+    @ApiResponse(
+            responseCode = "409",
+            description =
+                    "MSG43: already a pair, or the exchange trades it nowhere; MSG67 (`PAIR_SYMBOL_NOT_SUPPORTED`):"
+                            + " the symbol or one of its coins is spelt with characters the system does not store")
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public AdminPairResponse register(

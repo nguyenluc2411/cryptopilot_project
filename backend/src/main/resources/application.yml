@@ -205,9 +205,10 @@ cryptopilot:
       window: 1m
       login: ${RATE_LIMIT_LOGIN:10}
       auth: ${RATE_LIMIT_AUTH:20}
-      api: ${RATE_LIMIT_API:120}
+      refresh: ${RATE_LIMIT_REFRESH:120}
+      api: ${RATE_LIMIT_API:600}
       # Guests (public market data and forum reads, D-99), per client address: several Guests may share one.
-      guest: ${RATE_LIMIT_GUEST:300}
+      guest: ${RATE_LIMIT_GUEST:600}
       # TR-35 chart pages, per client address, signed in or not: a page the cache misses costs exchange weight.
       chart-candles: ${RATE_LIMIT_CHART_CANDLES:60}
       # TR-36 latency sample batches, per account: a client reports now and then.
@@ -298,6 +299,15 @@ cryptopilot:
         TON: toncoin-the-open-network
         ONE: one-harmony
         MMT: mmt-momentum
+    binance-assets:
+      # D-167: Binance's public asset list, the names and logos of every asset the exchange lists (tokenised stocks and
+      # new listings included), read before CoinPaprika in the same job, which fills in what it lacks. One GET of about
+      # a megabyte per run; no key. Not part of the documented market data API, so an unreadable answer falls back to
+      # CoinPaprika alone. Off here and on in the dev and prod profiles, with CoinPaprika's switch.
+      enabled: false
+      base-url: https://www.binance.com
+      connect-timeout: 5s
+      read-timeout: 60s
     coin-list:
       # SCR-09: the market list of coins is rebuilt in the background and requests read the last one built. Off here
       # and in calibration, on in the dev and prod profiles; without the job a request rebuilds a list older than
@@ -661,6 +671,16 @@ cryptopilot:
       answer-timeout: 60s
       sweep-enabled: true
       sweep-interval: 15s
+      # UC-50: the models an administrator may choose. The AI Service pays for these two only (PAID_CHAT_MODELS there):
+      # the chosen one answers, the other stands behind it, and the free Gemini keys are the last resort.
+      models: [gemini-3.5-flash-lite, claude-haiku-5.5]
+    review:
+      # D-169 (5): the AI review of the performance, written by the active configuration's model with these
+      # instructions. It costs one question of the day's quota (BR-50); the same figures are read back free.
+      prompt: classpath:prompts/performance-review.txt
+      # D-173 (1): one call writes the review in Vietnamese and English, so it needs about twice the tokens of one.
+      max-output-tokens: 3000
+      timeout: 60s
   news:
     rss:
       # NSF-10: each feed is read with a 30-second timeout. UC-49 reads a feed once before an administrator saves it.

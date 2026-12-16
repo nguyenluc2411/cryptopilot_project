@@ -21,6 +21,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,6 +44,7 @@ class BinanceStreamShardTest {
     private final List<StreamMessage> messages = new CopyOnWriteArrayList<>();
     private final Semaphore arrivals = new Semaphore(0);
     private final List<Boolean> openings = new CopyOnWriteArrayList<>();
+    private final AtomicInteger pings = new AtomicInteger();
     private final BinanceStreamShard.Listener listener = new BinanceStreamShard.Listener() {
         @Override
         public void onMessage(StreamMessage message) {
@@ -54,6 +56,12 @@ class BinanceStreamShardTest {
         @Override
         public void onConnected(BinanceStreamShard shard, boolean afterLoss) {
             openings.add(afterLoss);
+            signal();
+        }
+
+        @Override
+        public void onPing() {
+            pings.incrementAndGet();
             signal();
         }
     };
@@ -144,6 +152,37 @@ class BinanceStreamShardTest {
         connection.ping("1790259540026");
 
         await(() -> connection.pongs().contains("1790259540026"), "the pong");
+        await(() -> pings.get() == 1, "the listener to hear of the ping");
+    }
+
+    /**
+     * D-166: a connection of thinly traded pairs that the exchange keeps pinging is open, not half-open: the pings keep
+     * it past the idle timeout, with no message at all.
+     */
+    @Test
+    void D166_aConnectionThatIsOnlyPinged_isKept() {
+        MutableTestClock clock = new MutableTestClock(AT);
+        ManualScheduler virtualTime = new ManualScheduler(clock);
+        shard = shard(
+                properties(Duration.ofHours(23), Duration.ofMillis(300)),
+                server.baseUrl(""),
+                STREAMS,
+                virtualTime,
+                clock);
+        shard.start();
+        Connection connection = server.awaitConnection(1);
+        await(() -> openings.size() == 1, "the connection to be reported");
+
+        for (int i = 0; i < 8; i++) {
+            connection.ping("p" + i);
+            int heard = i + 1;
+            await(() -> pings.get() == heard, "ping " + heard);
+            virtualTime.advance(Duration.ofMillis(100));
+        }
+
+        assertThat(messages).isEmpty();
+        assertThat(shard.isConnected()).isTrue();
+        assertThat(http.webSocketBuilds()).isOne();
     }
 
     /** A dropped connection is opened again after the back-off, and reported as following a loss. */

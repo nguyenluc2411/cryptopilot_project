@@ -16,7 +16,7 @@ import java.math.BigDecimal;
  *
  * <p>Rule: UC-50; SRS 3.11.7.
  *
- * @param modelName the provider's model id: letters, digits, dot, dash and underscore, at most 100 characters
+ * @param modelName one of the models of {@code cryptopilot.ai.assistant.models}, which the service checks
  * @param systemPrompt the rules the assistant answers by, at most 20,000 characters
  * @param temperature from 0 to 1, two decimals
  * @param maxOutputTokens from 256 to 4096

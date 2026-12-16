@@ -44,6 +44,41 @@ describe("environment", () => {
     expect(() => loadEnv({ ...VALID, LLM_CHAT_API_KEY: " , " })).toThrow(/LLM_CHAT_API_KEY: needs at least one key/);
   });
 
+  it("NSF16 reads the second provider's settings, and takes a blank key as none", () => {
+    expect(loadEnv({ ...VALID, OPENROUTER_API_KEY: " " })).toMatchObject({
+      OPENROUTER_API_KEY: undefined,
+      OPENROUTER_CHAT_MODELS: ["google/gemini-3.5-flash-lite", "anthropic/claude-haiku-5.5"],
+      OPENROUTER_FIRST: true,
+    });
+    expect(
+      loadEnv({
+        ...VALID,
+        OPENROUTER_API_KEY: " or-key ",
+        OPENROUTER_CHAT_MODELS: " anthropic/claude-haiku-5.5, google/gemini-3.5-flash-lite",
+        OPENROUTER_FIRST: "false",
+      }),
+    ).toMatchObject({
+      OPENROUTER_API_KEY: "or-key",
+      OPENROUTER_CHAT_MODELS: ["anthropic/claude-haiku-5.5", "google/gemini-3.5-flash-lite"],
+      OPENROUTER_FIRST: false,
+    });
+    expect(() => loadEnv({ ...VALID, OPENROUTER_CHAT_MODELS: " , " })).toThrow(/needs at least one model/);
+    // A name left blank in .env is not set: the service starts with the defaults.
+    expect(loadEnv({ ...VALID, OPENROUTER_CHAT_MODELS: "", OPENROUTER_FIRST: " " })).toMatchObject({
+      OPENROUTER_CHAT_MODELS: ["google/gemini-3.5-flash-lite", "anthropic/claude-haiku-5.5"],
+      OPENROUTER_FIRST: true,
+    });
+  });
+
+  it.each(["google/gemini-3.5-flash", "google/gemini-3.5-flash-lite,anthropic/claude-opus-5.5", "openrouter/auto"])(
+    "NSF16 does not start with a paid model outside the two allowed: %s",
+    (models) => {
+      expect(() => loadEnv({ ...VALID, OPENROUTER_CHAT_MODELS: models })).toThrow(
+        /OPENROUTER_CHAT_MODELS\.\d: only google\/gemini-3\.5-flash-lite and anthropic\/claude-haiku-5\.5 are allowed/,
+      );
+    },
+  );
+
   it("names every wrong variable and echoes no value", () => {
     const attempt = () =>
       loadEnv({ AI_SERVICE_SHARED_SECRET: "too-short-secret", LLM_API_KEY: " , ", PORT: "99999", LLM_PROVIDER: "x" });
@@ -92,6 +127,63 @@ describe("wiring", () => {
     await createProvider(loadEnv({ ...VALID, LLM_CHAT_API_KEY: "chat-a" }), fetchFn).generateText(chat);
 
     expect(keys).toEqual(["chat-a", "key-a", "key-a"]);
+  });
+
+  it("NSF16 with an OpenRouter key OpenRouter is asked first and the free keys last, or the other way round", async () => {
+    const asked = async (extra: Record<string, string>) => {
+      const hosts: string[] = [];
+      const fetchFn = (async (input: string | URL | Request) => {
+        hosts.push(new URL(String(input)).host);
+        return new Response("{}", { status: 503 });
+      }) as typeof fetch;
+      const warnings: string[] = [];
+      const provider = createChatProvider(loadEnv({ ...VALID, ...extra }), fetchFn, (message) => warnings.push(message));
+      await expect(
+        provider.generateText({
+          model: "m",
+          systemPrompt: "s",
+          turns: [{ role: "user", text: "q" }],
+          temperature: 0,
+          maxOutputTokens: 16,
+        }),
+      ).rejects.toMatchObject({ kind: "UNAVAILABLE" });
+      return { name: provider.name, hosts, warnings: warnings.length };
+    };
+    const gemini = "generativelanguage.googleapis.com";
+
+    // Gemini is retried only as the last resort; asked first, it leaves the time to OpenRouter.
+    expect(await asked({ OPENROUTER_API_KEY: "or-key", OPENROUTER_FIRST: "false" })).toEqual({
+      name: "gemini+openrouter",
+      hosts: [gemini, "openrouter.ai"],
+      warnings: 1,
+    });
+    expect(await asked({ OPENROUTER_API_KEY: "or-key" })).toEqual({
+      name: "openrouter+gemini",
+      hosts: ["openrouter.ai", gemini, gemini],
+      warnings: 1,
+    });
+  });
+
+  it.each([
+    ["claude-haiku-5.5", "gemini-3.5-flash-lite"],
+    ["gemini-3.1-flash-lite", "gemini-3.1-flash-lite"],
+  ])("UC50 with %s chosen the free keys answer with %s, and say so", async (chosen, asked) => {
+    const urls: string[] = [];
+    const fetchFn = (async (input: string | URL | Request) => {
+      urls.push(String(input));
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "ok" }] } }] }));
+    }) as typeof fetch;
+
+    const answer = await createChatProvider(loadEnv(VALID), fetchFn).generateText({
+      model: chosen,
+      systemPrompt: "s",
+      turns: [{ role: "user", text: "q" }],
+      temperature: 0,
+      maxOutputTokens: 16,
+    });
+
+    expect(answer.model).toBe(asked);
+    expect(urls).toEqual([expect.stringContaining(`/models/${asked}:generateContent`)]);
   });
 
   it("builds a limiter that queues instead of refusing", async () => {

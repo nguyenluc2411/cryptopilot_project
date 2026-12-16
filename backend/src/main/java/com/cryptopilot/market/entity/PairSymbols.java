@@ -23,6 +23,13 @@ final class PairSymbols {
         return value;
     }
 
+    /** Whether a symbol follows these rules, so a caller can refuse it before anything is written. */
+    static boolean follows(String symbol, int maxLength) {
+        return symbol != null
+                && symbol.length() <= maxLength
+                && SYMBOL.matcher(symbol).matches();
+    }
+
     static String requireText(String value, String field, int maxLength) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(field + " must not be blank");

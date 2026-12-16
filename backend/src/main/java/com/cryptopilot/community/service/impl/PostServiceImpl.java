@@ -111,7 +111,8 @@ public class PostServiceImpl implements PostService {
             }
             coinId = stored.get();
         }
-        FeedQuery query = new FeedQuery(tab, coinId, filter.market(), filter.author(), text);
+        FeedQuery query =
+                new FeedQuery(tab, coinId, filter.market(), filter.author(), text, filter.withPlan(), filter.planId());
         Instant now = clock.instant();
         FeedPage found = feeds.feed(query, caller, now.minus(MOST_LIKED_WINDOW), now, request);
         return assembler.page(found, request, caller);

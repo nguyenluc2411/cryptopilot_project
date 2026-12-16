@@ -272,7 +272,8 @@ class AuthorizationMatrixTest {
                     "/api/v1/community/members/00000000-0000-0000-0000-000000000001/following",
                     "/api/v1/community/members/00000000-0000-0000-0000-000000000001/token-mentions",
                     "/api/v1/community/members/00000000-0000-0000-0000-000000000001/comments",
-                    "/api/v1/community/members/00000000-0000-0000-0000-000000000001/reactions"
+                    "/api/v1/community/members/00000000-0000-0000-0000-000000000001/reactions",
+                    "/api/v1/community/members/00000000-0000-0000-0000-000000000001/plan-record"
                 })
         void D99_theCommunityReads_admitAGuest(String path) throws Exception {
             assertAdmitted(mvc.perform(get(path)));

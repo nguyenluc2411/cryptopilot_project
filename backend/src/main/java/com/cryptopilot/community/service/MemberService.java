@@ -7,6 +7,7 @@ import com.cryptopilot.community.dto.response.InfluencerResponse;
 import com.cryptopilot.community.dto.response.MemberCommentResponse;
 import com.cryptopilot.community.dto.response.MemberProfileResponse;
 import com.cryptopilot.community.dto.response.PostSummaryResponse;
+import com.cryptopilot.community.dto.response.SharedPlanRecordResponse;
 import com.cryptopilot.community.dto.response.TokenMentionResponse;
 import com.cryptopilot.community.model.enums.InfluencerRank;
 import java.time.Instant;
@@ -84,6 +85,11 @@ public interface MemberService {
      * caller.
      */
     PageResponse<PostSummaryResponse> reactions(UUID caller, UUID memberId, Integer page, Integer pageSize);
+
+    /**
+     * How the plans a member shared in their published posts went (D-165, T-156); MSG41 as for the page itself.
+     */
+    SharedPlanRecordResponse planRecord(UUID caller, UUID memberId);
 
     /** One page of the members the caller blocks, the most recent first; only the caller sees it. */
     PageResponse<AuthorResponse> blocked(UUID caller, Integer page, Integer pageSize);

@@ -106,7 +106,7 @@ class AdminAiConfigurationApiTest {
     void UC50_aNewVersion_startsInactive_isAudited_andActivatingItReplacesThePreviousOne() throws Exception {
         String created = as(admin, post(CONFIGURATIONS), body("0.45", 2048))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.modelName").value("gemini-test-model"))
+                .andExpect(jsonPath("$.modelName").value("claude-haiku-5.5"))
                 .andExpect(jsonPath("$.temperature").value("0.45"))
                 .andExpect(jsonPath("$.maxOutputTokens").value(2048))
                 .andExpect(jsonPath("$.disclaimer").value("Chỉ để tham khảo."))
@@ -165,6 +165,32 @@ class AdminAiConfigurationApiTest {
     }
 
     @Test
+    void UC50_aModelThatIsNotOffered_canBeNeitherSavedNorActivated() throws Exception {
+        for (String model : List.of("claude-opus-5.5", "gemini-3.5-flash", "gemini-3.5-flash-lite-2")) {
+            as(admin, post(CONFIGURATIONS), body(model, "0.30", 1024))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors.modelName").value("MSG15"));
+        }
+        // A version saved before the list existed stays in the history but cannot be turned on again.
+        String id = JsonPath.read(
+                as(admin, post(CONFIGURATIONS), body("0.30", 1024))
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(),
+                "$.id");
+        sql.sql("update ai_configuration set model_name = 'gemini-closed' where config_id = ?::uuid")
+                .param(id)
+                .update();
+
+        as(admin, post(CONFIGURATIONS + "/" + id + "/activate"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.modelName").value("MSG15"));
+
+        assertThat(activeId()).isEqualTo(SEEDED);
+        assertThat(audits("CONFIGURATION_CHANGED", id)).isZero();
+    }
+
+    @Test
     void UC50_anUnknownVersion_isNotFound() throws Exception {
         as(admin, post(CONFIGURATIONS + "/" + UUID.randomUUID() + "/activate"))
                 .andExpect(status().isNotFound())
@@ -172,7 +198,11 @@ class AdminAiConfigurationApiTest {
     }
 
     private static String body(String temperature, int maxOutputTokens) {
-        return "{\"modelName\":\"gemini-test-model\",\"systemPrompt\":\"Explain, never advise.\",\"temperature\":"
+        return body("claude-haiku-5.5", temperature, maxOutputTokens);
+    }
+
+    private static String body(String model, String temperature, int maxOutputTokens) {
+        return "{\"modelName\":\"" + model + "\",\"systemPrompt\":\"Explain, never advise.\",\"temperature\":"
                 + temperature + ",\"maxOutputTokens\":" + maxOutputTokens + ",\"disclaimer\":\"Chỉ để tham khảo.\"}";
     }
 

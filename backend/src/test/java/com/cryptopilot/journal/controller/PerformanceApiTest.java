@@ -148,13 +148,13 @@ class PerformanceApiTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"summary", "by-coin", "by-strategy", "by-market", "equity-curve"})
+    @ValueSource(strings = {"summary", "by-coin", "by-strategy", "by-market", "equity-curve", "insights"})
     void UC25_guest_isChallenged(String path) throws Exception {
         mvc.perform(get(BASE + "/" + path)).andExpect(status().isUnauthorized());
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"summary", "by-coin", "by-strategy", "by-market", "equity-curve"})
+    @ValueSource(strings = {"summary", "by-coin", "by-strategy", "by-market", "equity-curve", "insights"})
     void UC25_admin_isRefused(String path) throws Exception {
         as(account(UserRole.ADMIN), BASE + "/" + path).andExpect(status().isForbidden());
     }
@@ -366,6 +366,117 @@ class PerformanceApiTest {
                 .andExpect(jsonPath("$[0].cumulativeNetPnl").value("3.00000000"))
                 .andExpect(jsonPath("$[1].day").value("2026-09-21"))
                 .andExpect(jsonPath("$[1].cumulativeNetPnl").value("2.00000000"));
+    }
+
+    /**
+     * Ten trades: five without a stop loss closed by hand at −3 (15 lost), five with the stop at 95 (risk 5) closed by
+     * hand at −2 (−0.4R each; none as planned, so against breaking even: 10 lost). Below the 20 trades of the verdict.
+     */
+    @Test
+    void D169_freePlan_getsTheVerdictAndTheCostliestLessonOnly() throws Exception {
+        UUID free = account(UserRole.TRADER);
+        offPlanTrades(free);
+
+        as(free, BASE + "/insights?source=ALL")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.verdict.trades").value(10))
+                .andExpect(jsonPath("$.verdict.tradesWithR").value(5))
+                .andExpect(jsonPath("$.verdict.minTrades").value(20))
+                .andExpect(jsonPath("$.verdict.enoughTrades").value(false))
+                .andExpect(jsonPath("$.verdict.expectancyR").value("-0.40000000"))
+                .andExpect(jsonPath("$.leaks").value(nullValue()))
+                .andExpect(jsonPath("$.discipline").value(nullValue()))
+                .andExpect(jsonPath("$.lessons.length()").value(1))
+                .andExpect(jsonPath("$.lessons[0].code").value("NO_STOP_LOSS"))
+                .andExpect(jsonPath("$.lessons[0].impactAmount").value("15.00000000"))
+                .andExpect(jsonPath("$.lessonsHidden").value(1))
+                .andExpect(jsonPath("$.lessonMinTrades").value(5))
+                .andExpect(jsonPath("$.previous").value(nullValue()))
+                .andExpect(jsonPath("$.afterLoss").value(nullValue()))
+                .andExpect(jsonPath("$.edges").value(nullValue()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PRO", "PREMIUM"})
+    void D169_paidPlan_getsEveryBlockOfTheInsights(String tier) throws Exception {
+        UUID paid = subscribed(PlanTier.valueOf(tier));
+        offPlanTrades(paid);
+
+        as(paid, BASE + "/insights?source=ALL")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.leaks.netPnl").value("-25.00000000"))
+                .andExpect(jsonPath("$.leaks.fees").value("0.00000000"))
+                .andExpect(jsonPath("$.discipline.asPlanned.trades").value(0))
+                .andExpect(jsonPath("$.discipline.offPlan.trades").value(10))
+                .andExpect(jsonPath("$.discipline.breaches[0].breach").value("NO_STOP_LOSS"))
+                .andExpect(jsonPath("$.discipline.breaches[0].figures.trades").value(5))
+                .andExpect(jsonPath("$.discipline.breaches[3].breach").value("MANUAL_CLOSE"))
+                .andExpect(jsonPath("$.discipline.breaches[3].figures.trades").value(10))
+                .andExpect(jsonPath("$.lessons[0].code").value("NO_STOP_LOSS"))
+                .andExpect(jsonPath("$.lessons[1].code").value("MANUAL_CLOSE"))
+                .andExpect(jsonPath("$.lessons[1].baseline").value("BREAKEVEN"))
+                .andExpect(jsonPath("$.lessons[1].impactAmount").value("10.00000000"))
+                .andExpect(jsonPath("$.lessonsHidden").value(0))
+                .andExpect(jsonPath("$.previous").value(nullValue()))
+                .andExpect(jsonPath("$.afterLoss.windowMinutes").value(60))
+                .andExpect(jsonPath("$.afterLoss.soonAfterLoss.trades").value(0))
+                .andExpect(jsonPath("$.afterLoss.otherTrades.trades").value(10))
+                .andExpect(jsonPath("$.afterLoss.riskRatio").value(nullValue()))
+                .andExpect(jsonPath("$.edges.direction.length()").value(1))
+                .andExpect(jsonPath("$.edges.direction[0].key").value("LONG"))
+                .andExpect(jsonPath("$.edges.direction[0].figures.trades").value(10))
+                .andExpect(jsonPath("$.edges.setupScore.length()").value(0))
+                .andExpect(jsonPath("$.edges.timeframe.length()").value(0))
+                .andExpect(jsonPath("$.edges.hour.length()").value(1));
+    }
+
+    /** Asked for 2026-09-21 to 2026-09-30 (9 days), the previous period is 2026-09-12 to 2026-09-21. */
+    @Test
+    void D169_aPeriodWithAStart_getsTheVerdictOfThePeriodBefore() throws Exception {
+        UUID paid = subscribed(PlanTier.PRO);
+        offPlanTrades(paid);
+
+        as(paid, BASE + "/insights?source=ALL&from=2026-09-21&to=2026-09-30")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.verdict.trades").value(0))
+                .andExpect(jsonPath("$.previous.from").value("2026-09-12"))
+                .andExpect(jsonPath("$.previous.to").value("2026-09-21"))
+                .andExpect(jsonPath("$.previous.verdict.trades").value(10))
+                .andExpect(jsonPath("$.previous.verdict.expectancyR").value("-0.40000000"));
+    }
+
+    /** The journal list of a lesson: the five manual closes with R, the five without a stop loss; never an open one. */
+    @Test
+    void D172_theJournalList_filtersTheTradesOfALesson() throws Exception {
+        UUID trader = account(UserRole.TRADER);
+        offPlanTrades(trader);
+        TradeRow.open(trader, pair, EXIT).insert(sql);
+
+        as(trader, "/api/v1/journal?source=ALL&lesson=MANUAL_CLOSE")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(5))
+                .andExpect(jsonPath("$.items[0].status").value("CLOSED"));
+        as(trader, "/api/v1/journal?source=ALL&lesson=NO_STOP_LOSS&pageSize=2")
+                .andExpect(jsonPath("$.total").value(5))
+                .andExpect(jsonPath("$.items.length()").value(2));
+        as(trader, "/api/v1/journal?source=ALL&lesson=NO_STOP_LOSS&status=OPEN")
+                .andExpect(jsonPath("$.total").value(0));
+        // SIMULATED by default, as on the performance page: these are manual trades.
+        as(trader, "/api/v1/journal?lesson=NO_STOP_LOSS")
+                .andExpect(jsonPath("$.total").value(0));
+        as(trader, "/api/v1/journal?lesson=NOT_A_LESSON").andExpect(status().isBadRequest());
+    }
+
+    private void offPlanTrades(UUID trader) {
+        for (int i = 0; i < 5; i++) {
+            TradeRow.closed(trader, pair, EXIT.minusSeconds(60L * i))
+                    .amounts("-3", "0")
+                    .insert(sql);
+            TradeRow.closed(trader, pair, EXIT.minusSeconds(60L * i + 30))
+                    .stop("95")
+                    .amounts("-2", "0")
+                    .insert(sql);
+        }
     }
 
     private TradeRow trade(UUID trader) {

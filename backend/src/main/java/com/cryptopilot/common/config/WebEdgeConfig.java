@@ -38,6 +38,7 @@ public class WebEdgeConfig {
                         properties.enabled(),
                         properties.login(),
                         properties.auth(),
+                        properties.refresh(),
                         properties.api(),
                         properties.paperOrders(),
                         properties.guest(),

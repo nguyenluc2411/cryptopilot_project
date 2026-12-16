@@ -62,7 +62,12 @@ class AiAnswerServiceImplTest {
                 configurations,
                 client,
                 new AiAssistantProperties(
-                        historyTurns, historyTurnChars, Duration.ofSeconds(60), true, Duration.ofSeconds(15)),
+                        historyTurns,
+                        historyTurnChars,
+                        Duration.ofSeconds(60),
+                        true,
+                        Duration.ofSeconds(15),
+                        List.of("gemini-test-model")),
                 JsonMapper.builder().build(),
                 broker,
                 Clock.fixed(NOW, ZoneOffset.UTC),

@@ -2,6 +2,7 @@ package com.cryptopilot.market.job;
 
 import com.cryptopilot.market.client.CoinPaprikaException;
 import com.cryptopilot.market.event.PairMarketEnabled;
+import com.cryptopilot.market.event.PairRegistered;
 import com.cryptopilot.market.event.SymbolsSynchronised;
 import com.cryptopilot.market.service.CoinDescriptionService;
 import java.time.Clock;
@@ -22,9 +23,11 @@ import org.springframework.scheduling.TaskScheduler;
  * {@link #SETTLE} and a later event replaces a pending run, so both markets are described by one run. The listener
  * only schedules: the HTTP calls happen on the scheduler, never on the thread that synchronised the symbols.
  *
- * <p>A pair the administrator adds (UC-45) is synchronised on its own, without that event, so a pair brought into
- * service schedules the run the same way: a batch of pairs makes one run, and a run with every coin described reads
- * nothing.
+ * <p>A pair the administrator adds or turns on again (UC-45) is synchronised on its own, without that event, so a pair
+ * brought into service schedules the run the same way: a batch of pairs makes one run, and a run with every coin
+ * described reads nothing. It also clears the coins put aside as tried ({@link CoinDescriptionService#retryTried()}),
+ * so the pair's coin is tried at once even if an earlier run found nothing for it (D-167). Adding a pair schedules the
+ * run too, so the coin is usually described before the pair is turned on (D-168).
  *
  * <p>Also once an hour ({@link #EVERY}), for the coins a run left without a logo because the hour's share of CoinPaprika
  * calls was spent; with every coin described, or tried within the day, such a run reads nothing.
@@ -33,7 +36,7 @@ import org.springframework.scheduling.TaskScheduler;
  * failure waits for the next synchronisation. Either way the coins keep what they have, and nothing about prices or trading
  * depends on this job.
  *
- * <p>Rule: SRS 3.1.5; NSF-01; UC-45.
+ * <p>Rule: SRS 3.1.5; NSF-01; UC-45; D-167.
  */
 public class CoinDescriptionJob {
 
@@ -41,6 +44,12 @@ public class CoinDescriptionJob {
 
     /** How long after the last market's synchronisation the run starts. */
     static final Duration SETTLE = Duration.ofSeconds(30);
+
+    /**
+     * How long after an administrator added a pair the run starts. Its coin was written in the addition's transaction,
+     * so there is no other market to wait for; the few seconds only gather pairs added one after another (D-168).
+     */
+    static final Duration REGISTER_SETTLE = Duration.ofSeconds(3);
 
     /** How often the coins still without a logo are described again. */
     static final Duration EVERY = Duration.ofHours(1);
@@ -73,11 +82,29 @@ public class CoinDescriptionJob {
         schedule(SETTLE, true);
     }
 
-    /** A pair came into service: describe its coin once the pairs of the batch have settled, after commit. */
+    /**
+     * A pair came into service: describe its coin once the pairs of the batch have settled, after commit, trying again
+     * the coins put aside.
+     */
     @EventListener
     public void onPairMarketEnabled(PairMarketEnabled event) {
         // AfterCommit logs a refused schedule (shutting down); the hourly run catches up.
-        AfterCommit.run(() -> schedule(SETTLE, true));
+        AfterCommit.run(() -> {
+            descriptions.retryTried();
+            schedule(SETTLE, true);
+        });
+    }
+
+    /**
+     * An administrator added a pair: its coin is described {@link #REGISTER_SETTLE} after the addition commits, so the
+     * name and logo are there seconds after adding it, before it is turned on. A new coin has never been tried, so
+     * nothing is retried; a coin that is already described costs nothing. A run pending after a synchronisation starts
+     * sooner too; a coin of a market not yet synchronised then waits for that market's own run (D-168).
+     */
+    @EventListener
+    public void onPairRegistered(PairRegistered event) {
+        // AfterCommit logs a refused schedule (shutting down); the hourly run catches up.
+        AfterCommit.run(() -> schedule(REGISTER_SETTLE, true));
     }
 
     /**

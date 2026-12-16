@@ -74,9 +74,18 @@ public class PostController {
             @Parameter(description = "Search in titles and texts, 2 to 100 characters (D-99)")
                     @RequestParam(required = false)
                     String q,
+            @Parameter(description = "Only posts that share a plan, e.g. a member's Plans tab (D-165)")
+                    @RequestParam(defaultValue = "false")
+                    boolean withPlan,
+            @Parameter(
+                            description = "Only the post that shares this plan; with tab=MINE, whether the caller has"
+                                    + " shared it (D-165, T-166)")
+                    @RequestParam(required = false)
+                    UUID planId,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer pageSize) {
-        return service.feed(callerOf(caller), tab, new FeedFilter(coin, market, author, q), page, pageSize);
+        return service.feed(
+                callerOf(caller), tab, new FeedFilter(coin, market, author, q, withPlan, planId), page, pageSize);
     }
 
     @Operation(summary = "The published announcements pinned above the feed, newest first (BR-61)")
@@ -129,10 +138,22 @@ public class PostController {
         return service.detail(callerOf(caller), id);
     }
 
-    @Operation(summary = "Publish a post (UC-27)")
+    @Operation(
+            summary = "Publish a post (UC-27); with `planId` it shares one of the caller's plans (D-165)",
+            description = "A shared plan is stored as a snapshot of its levels and ratios, never an amount; the post is"
+                    + " tagged with the pair's base coin and leans as the plan does unless `sentiment` is given. Its"
+                    + " outcome is read from the plan and the journal on every read")
     @ApiResponse(responseCode = "201", description = "The post; the client shows MSG33")
-    @ApiResponse(responseCode = "400", description = "MSG01: `errors` names each rejected field")
+    @ApiResponse(
+            responseCode = "400",
+            description = "MSG01: `errors` names each rejected field (`coins` also when the plan's coin makes more"
+                    + " than five)")
     @ApiResponse(responseCode = "401", description = "MSG44: no valid session")
+    @ApiResponse(responseCode = "404", description = "MSG41: `planId` is not one of the caller's plans")
+    @ApiResponse(
+            responseCode = "409",
+            description = "MSG66: `PLAN_NOT_SHAREABLE` for a DRAFT plan, `PLAN_ALREADY_SHARED` when a post that is"
+                    + " not deleted already shares it")
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public PostDetailResponse create(@AuthenticationPrincipal Jwt caller, @Valid @RequestBody PostRequest request) {
@@ -143,7 +164,8 @@ public class PostController {
     @ApiResponse(responseCode = "200", description = "The post")
     @ApiResponse(
             responseCode = "400",
-            description = "MSG01: `errors` names each rejected field; MSG32: a file the post may not carry; MSG56"
+            description = "MSG01: `errors` names each rejected field (`planId` when it names another plan than the"
+                    + " post's: a post's plan never changes); MSG32: a file the post may not carry; MSG56"
                     + " (`MEDIA_KEPT_AS_EVIDENCE`): the edit drops a file kept as the evidence of the moderation")
     @ApiResponse(responseCode = "401", description = "MSG44: no valid session")
     @ApiResponse(responseCode = "404", description = "MSG41: no such post of the caller, or it is deleted")

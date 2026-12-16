@@ -13,12 +13,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.cryptopilot.admin.SystemSettingApi;
 import com.cryptopilot.common.exception.FieldValidationException;
 import com.cryptopilot.common.web.PageResponse;
 import com.cryptopilot.journal.dto.response.JournalEntryDetailResponse;
 import com.cryptopilot.journal.dto.response.JournalEntryResponse;
 import com.cryptopilot.journal.entity.TradingJournal;
 import com.cryptopilot.journal.model.JournalListQuery;
+import com.cryptopilot.journal.repository.PerformanceQueryRepository;
 import com.cryptopilot.journal.repository.TradingJournalRepository;
 import com.cryptopilot.trading.StrategyCatalog;
 import com.cryptopilot.trading.model.enums.PositionStatus;
@@ -49,13 +51,17 @@ class JournalServiceImplTest {
     private static final Instant LATE = Instant.parse("2026-09-29T17:30:00Z");
 
     private static final JournalListQuery NO_FILTERS =
-            new JournalListQuery(null, null, null, null, null, null, null, null, null, null);
+            new JournalListQuery(null, null, null, null, null, null, null, null, null, null, null);
 
     private final UUID trader = UUID.randomUUID();
     private final TradingJournalRepository journal = mock(TradingJournalRepository.class);
     private final StrategyCatalog strategies = mock(StrategyCatalog.class);
-    private final JournalServiceImpl service =
-            new JournalServiceImpl(journal, strategies, Clock.fixed(LATE, ZoneOffset.UTC));
+    private final JournalServiceImpl service = new JournalServiceImpl(
+            journal,
+            strategies,
+            mock(PerformanceQueryRepository.class),
+            mock(SystemSettingApi.class),
+            Clock.fixed(LATE, ZoneOffset.UTC));
 
     @Test
     void UC22_aPage_readsItsStrategyNamesInOneCatalogueCall() {
@@ -101,7 +107,7 @@ class JournalServiceImplTest {
     @Test
     void D139_aBadPeriod_isRefusedBeforeAnythingIsRead() {
         JournalListQuery future = new JournalListQuery(
-                null, null, null, LocalDate.parse("2030-01-01"), null, null, null, null, null, null);
+                null, null, null, LocalDate.parse("2030-01-01"), null, null, null, null, null, null, null);
 
         assertThatThrownBy(() -> service.list(trader, future)).isInstanceOf(FieldValidationException.class);
 
