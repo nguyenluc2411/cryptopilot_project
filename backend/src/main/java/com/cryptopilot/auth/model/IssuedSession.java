@@ -29,8 +29,6 @@ import java.util.UUID;
  * @param refreshTokenExpiresAt when that stops working (seven days, or thirty with Remember me)
  * @param role the role the account holds, which decides where the client goes next
  * @param userId the account the session belongs to
- * @param remembered whether the sign-in asked to be remembered, which a refresh carries over; the web
- *     client's refresh cookie outlives the browser only when it is true (D-174)
  */
 public record IssuedSession(
         String accessToken,
@@ -38,8 +36,7 @@ public record IssuedSession(
         String refreshToken,
         Instant refreshTokenExpiresAt,
         UserRole role,
-        UUID userId,
-        boolean remembered) {
+        UUID userId) {
 
     /** Names the account and neither of the two tokens, so a log line cannot print a credential. */
     @Override
