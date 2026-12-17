@@ -15,6 +15,8 @@ import com.cryptopilot.common.web.MessageResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
@@ -44,8 +46,15 @@ import org.springframework.web.bind.annotation.RestController;
  * reason — the refresh token in the body is the credential, and requiring a valid access token as
  * well would mean a client whose access token expired five minutes ago could not end its session.
  *
+ * <p>Sign-in, refresh and sign-out each have two transports. The mobile app keeps the refresh token in
+ * the platform's secure storage and sends it in the JSON body. The web client sends the
+ * {@code X-Session-Transport: cookie} header instead: the token then travels only in an
+ * {@code HttpOnly} cookie ({@link RefreshTokenCookie}) and never appears in a response body, so no
+ * script on the page can read it (D-174). The header selects the handler; the rules behind both are the
+ * same service calls.
+ *
  * <p>Rule: SRS UC-01, UC-02, UC-03, UC-05, sections 3.2.1, 3.2.2 and 3.2.3; messages MSG05, MSG06;
- * TECHNICAL_DESIGN sections 3.1, 5.3 and 8.
+ * TECHNICAL_DESIGN sections 3.1, 5.3, 7.15 and 8; D-174.
  */
 @Tag(
         name = "Auth",
@@ -56,6 +65,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService authService;
+
+    private final RefreshTokenCookie refreshCookie;
 
     /**
      * Registers an account and sends a verification link (SRS UC-01).
@@ -133,6 +144,24 @@ public class AuthController {
     }
 
     /**
+     * Signs in for the web client: the same as {@link #login}, but the refresh token is set as an
+     * {@code HttpOnly} cookie and the body's {@code refreshToken} is null (D-174). With Remember me the
+     * cookie lasts until the token expires; without it the browser forgets it when it closes.
+     */
+    @Operation(summary = "Sign in and open a session, refresh token in a cookie (UC-03, web)")
+    @ApiResponse(responseCode = "200", description = "Session opened; Set-Cookie carries the refresh token")
+    @ApiResponse(responseCode = "400", description = "MSG01: a parameter or the body is invalid")
+    @ApiResponse(responseCode = "401", description = "MSG08: wrong address or password")
+    @ApiResponse(responseCode = "403", description = "MSG10 or MSG11: account not active or not verified")
+    @ApiResponse(responseCode = "429", description = "MSG09: locked for 15 minutes after 5 failures (BR-03)")
+    @PostMapping(value = "/login", headers = RefreshTokenCookie.COOKIE_TRANSPORT)
+    public SessionResponse loginWithCookie(@Valid @RequestBody LoginRequest request, HttpServletResponse response) {
+        IssuedSession session = authService.login(request.email(), request.password(), request.rememberMe());
+        refreshCookie.write(session, response);
+        return cookieSessionResponse(session);
+    }
+
+    /**
      * Exchanges a refresh token for a new pair (SRS 3.2.3, TECHNICAL_DESIGN 7.15).
      *
      * <p>The token presented stops working the moment this succeeds, so a client replaces both values
@@ -150,12 +179,30 @@ public class AuthController {
     }
 
     /**
-     * Ends the session the presented refresh token belongs to (SRS UC-05, section 3.2.3).
+     * Rotates the refresh token held in the web client's cookie (D-174). No body is read.
      *
-     * <p>204 and an empty body, always — whether the token was valid, already spent or never existed.
-     * A logout that reported which of those it was would be a way to test refresh tokens, and the
-     * caller has nothing to do differently either way.
+     * <p>The cookie is cleared before the service is called and replaced only when the rotation
+     * succeeds, so every refusal also tells the browser to forget a value that no longer works. A
+     * request without the cookie is answered like an unknown token: 401, MSG44.
+     *
+     * <p>Two tabs that refresh at the same moment send the same cookie, and the second is a reuse that
+     * ends the session (TECHNICAL_DESIGN 7.15); the web client runs one refresh at a time across tabs.
      */
+    @Operation(summary = "Rotate the refresh token held in the cookie (UC-05, web)")
+    @ApiResponse(responseCode = "200", description = "New session; Set-Cookie carries the new refresh token")
+    @ApiResponse(
+            responseCode = "401",
+            description = "MSG44: no cookie, or not a live session; Set-Cookie clears the cookie")
+    @PostMapping(value = "/refresh", headers = RefreshTokenCookie.COOKIE_TRANSPORT)
+    public SessionResponse refreshWithCookie(HttpServletRequest request, HttpServletResponse response) {
+        refreshCookie.clear(response);
+        // No cookie is presented as an empty value, which no token digest matches: MSG44 like any other.
+        IssuedSession session =
+                authService.refresh(refreshCookie.readFrom(request).orElse(""));
+        refreshCookie.write(session, response);
+        return cookieSessionResponse(session);
+    }
+
     /**
      * SCR-05. Answers MSG12 whether or not the address holds an account, which SRS 3.2.4 requires
      * verbatim: any other answer would turn this into a way of asking who has registered.
@@ -188,6 +235,13 @@ public class AuthController {
         return new MessageResponse("MSG13");
     }
 
+    /**
+     * Ends the session the presented refresh token belongs to (SRS UC-05, section 3.2.3).
+     *
+     * <p>204 and an empty body, always — whether the token was valid, already spent or never existed.
+     * A logout that reported which of those it was would be a way to test refresh tokens, and the
+     * caller has nothing to do differently either way.
+     */
     @Operation(summary = "End the session (UC-05)")
     @ApiResponse(responseCode = "204", description = "Session ended")
     @ApiResponse(responseCode = "400", description = "MSG01: a parameter or the body is invalid")
@@ -195,6 +249,19 @@ public class AuthController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void logout(@Valid @RequestBody LogoutRequest request) {
         authService.logout(request.refreshToken(), request.fcmToken());
+    }
+
+    /**
+     * Ends the session whose refresh token is in the web client's cookie, and clears the cookie (D-174).
+     * No body is read. 204 always, with or without a cookie, for the reason {@link #logout} gives.
+     */
+    @Operation(summary = "End the session held in the cookie (UC-05, web)")
+    @ApiResponse(responseCode = "204", description = "Session ended; Set-Cookie clears the cookie")
+    @PostMapping(value = "/logout", headers = RefreshTokenCookie.COOKIE_TRANSPORT)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void logoutWithCookie(HttpServletRequest request, HttpServletResponse response) {
+        refreshCookie.readFrom(request).ifPresent(token -> authService.logout(token, null));
+        refreshCookie.clear(response);
     }
 
     /**
@@ -206,6 +273,16 @@ public class AuthController {
                 session.accessToken(),
                 session.accessTokenExpiresAt(),
                 session.refreshToken(),
+                session.refreshTokenExpiresAt(),
+                session.role());
+    }
+
+    /** The body of a cookie session: the same, with the refresh token left out of reach of script. */
+    private static SessionResponse cookieSessionResponse(IssuedSession session) {
+        return new SessionResponse(
+                session.accessToken(),
+                session.accessTokenExpiresAt(),
+                null,
                 session.refreshTokenExpiresAt(),
                 session.role());
     }
