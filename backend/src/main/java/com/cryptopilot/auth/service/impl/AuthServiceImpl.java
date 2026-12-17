@@ -561,15 +561,8 @@ public class AuthServiceImpl implements AuthService {
 
         AccessTokenIssuer.IssuedAccessToken access =
                 accessTokens.issueFor(account.userId(), account.role().name(), family);
-        boolean remembered = refreshWindow.compareTo(tokenProperties.refreshTokenTtl()) > 0;
         return new IssuedSession(
-                access.value(),
-                access.expiresAt(),
-                refreshToken,
-                refreshExpiresAt,
-                account.role(),
-                account.userId(),
-                remembered);
+                access.value(), access.expiresAt(), refreshToken, refreshExpiresAt, account.role(), account.userId());
     }
 
     /**
