@@ -62,7 +62,7 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
  * (always validate the expiry).
  */
 @Configuration
-@EnableConfigurationProperties({TokenProperties.class, TokenSweepProperties.class})
+@EnableConfigurationProperties({TokenProperties.class, TokenSweepProperties.class, SessionCookieProperties.class})
 public class JwtConfig {
 
     /**
