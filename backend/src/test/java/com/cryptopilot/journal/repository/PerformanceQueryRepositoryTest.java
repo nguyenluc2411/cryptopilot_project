@@ -16,6 +16,7 @@ import com.cryptopilot.journal.model.PerformanceGroup;
 import com.cryptopilot.journal.model.PerformanceInsightFigures;
 import com.cryptopilot.journal.model.enums.InsightDimension;
 import com.cryptopilot.journal.model.enums.PerformanceBreach;
+import com.cryptopilot.journal.model.enums.PerformanceLeak;
 import com.cryptopilot.journal.model.enums.PerformanceLessonCode;
 import com.cryptopilot.journal.model.enums.PerformanceMarket;
 import com.cryptopilot.journal.model.enums.PerformanceSource;
@@ -833,6 +834,59 @@ class PerformanceQueryRepositoryTest {
                                 PageRequest.of(0, 20))
                         .total())
                 .isZero();
+    }
+
+    /**
+     * A small deviation (a cost, not a late entry), a liquidation beyond the stop, a manual close that gave back
+     * profit and one that gave back nothing: each leak lists the trades it counts, not those of the matching lesson.
+     */
+    @Test
+    void D169_theTradesOfALeak_areListedAsTheLeaksCountThem() {
+        UUID small = closed(0)
+                .plannedEntry("100")
+                .deviation("0.05")
+                .stop("95")
+                .amounts("10", "0")
+                .reason("TAKE_PROFIT")
+                .insert(sql);
+        UUID liquidated = closed(1)
+                .futures("LONG")
+                .stop("95")
+                .amounts("-15", "0")
+                .reason("LIQUIDATION")
+                .insert(sql);
+        UUID gaveBack = closed(2)
+                .amounts("3", "0")
+                .stop("95")
+                .excursions("97", "110")
+                .reason("MANUAL")
+                .insert(sql);
+        UUID keptAll = closed(3)
+                .amounts("10", "0")
+                .stop("95")
+                .excursions("97", "110")
+                .reason("MANUAL")
+                .insert(sql);
+        BigDecimal lateEntryR = new BigDecimal("0.1");
+
+        assertThat(leakIds(PerformanceLeak.LATE_ENTRY)).containsExactly(small);
+        assertThat(statistics
+                        .lessonTrades(
+                                all(), PerformanceLessonCode.LATE_ENTRY, lateEntryR, 60, null, PageRequest.of(0, 20))
+                        .total())
+                .isZero();
+        assertThat(leakIds(PerformanceLeak.LOSS_BEYOND_STOP)).containsExactly(liquidated);
+        assertThat(leakIds(PerformanceLeak.GIVEBACK)).containsExactly(gaveBack).doesNotContain(keptAll);
+        assertThat(statistics
+                        .leakTrades(all(), PerformanceLeak.GIVEBACK, lateEntryR, 60, -1, PageRequest.of(0, 20))
+                        .total())
+                .isZero();
+    }
+
+    private List<UUID> leakIds(PerformanceLeak leak) {
+        return statistics
+                .leakTrades(all(), leak, new BigDecimal("0.1"), 60, null, PageRequest.of(0, 20))
+                .journalIds();
     }
 
     private List<String> keys(InsightDimension dimension) {

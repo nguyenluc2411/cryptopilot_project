@@ -13,6 +13,7 @@ import com.cryptopilot.journal.model.PerformanceGroup;
 import com.cryptopilot.journal.model.PerformanceInsightFigures;
 import com.cryptopilot.journal.model.enums.InsightDimension;
 import com.cryptopilot.journal.model.enums.PerformanceBreach;
+import com.cryptopilot.journal.model.enums.PerformanceLeak;
 import com.cryptopilot.journal.model.enums.PerformanceLessonCode;
 import com.cryptopilot.journal.model.enums.PerformanceMarket;
 import com.cryptopilot.journal.model.enums.PerformanceSource;
@@ -210,8 +211,36 @@ public class PerformanceQueryRepository {
             int afterLossMinutes,
             Integer resultSign,
             Pageable page) {
+        return listed(filter, lessonCondition(lesson), lateEntryR, afterLossMinutes, resultSign, page);
+    }
+
+    /**
+     * One page of the trades a leak counts, the latest exit first: those it cost more than nothing, as
+     * {@link #insights} counts them.
+     *
+     * <p>Rule: D-169 (2).
+     *
+     * @param resultSign the {@code sign} of the net P/L a trade must have, or {@code null} for any
+     */
+    public LessonTradePage leakTrades(
+            PerformanceFilter filter,
+            PerformanceLeak leak,
+            BigDecimal lateEntryR,
+            int afterLossMinutes,
+            Integer resultSign,
+            Pageable page) {
+        return listed(filter, leakCondition(leak), lateEntryR, afterLossMinutes, resultSign, page);
+    }
+
+    private LessonTradePage listed(
+            PerformanceFilter filter,
+            String where,
+            BigDecimal lateEntryR,
+            int afterLossMinutes,
+            Integer resultSign,
+            Pageable page) {
         Map<String, Object> params = new HashMap<>();
-        String condition = lessonCondition(lesson);
+        String condition = where;
         if (resultSign != null) {
             condition += " and sign(net_pnl) = :resultSign";
             params.put("resultSign", resultSign);
@@ -374,6 +403,15 @@ public class PerformanceQueryRepository {
                       from flagged
                 )
                 """;
+    }
+
+    /** The same conditions as the counts of {@link #leak}. */
+    private static String leakCondition(PerformanceLeak leak) {
+        return switch (leak) {
+            case LATE_ENTRY -> "late_cost_r > 0";
+            case LOSS_BEYOND_STOP -> "beyond_r > 0";
+            case GIVEBACK -> "giveback_r > 0";
+        };
     }
 
     private static String lessonCondition(PerformanceLessonCode lesson) {

@@ -1,6 +1,7 @@
 package com.cryptopilot.journal.service.impl;
 
 import com.cryptopilot.admin.SystemSettingApi;
+import com.cryptopilot.common.exception.FieldValidationException;
 import com.cryptopilot.common.exception.ResourceNotFoundException;
 import com.cryptopilot.common.web.PageResponse;
 import com.cryptopilot.common.web.Paging;
@@ -68,7 +69,10 @@ public class JournalServiceImpl implements JournalService {
     @Override
     public PageResponse<JournalEntryResponse> list(UUID userId, JournalListQuery query) {
         TradePeriod period = TradePeriods.resolve(query.from(), query.to(), clock);
-        if (query.lesson() != null) {
+        if (query.lesson() != null && query.leak() != null) {
+            throw new FieldValidationException("a lesson and a leak together", Map.of("leak", "MSG15"));
+        }
+        if (query.lesson() != null || query.leak() != null) {
             return lessonTrades(userId, query, period);
         }
         Page<TradingJournal> records = journal.search(
@@ -92,7 +96,7 @@ public class JournalServiceImpl implements JournalService {
     }
 
     /**
-     * The trades a lesson counts, read as the performance insights read them: closed, by exit time, SIMULATED unless
+     * The trades a lesson or a leak counts, read as the performance insights read them: closed, by exit time, SIMULATED unless
      * another source is asked for; an OPEN status matches nothing (D-172).
      */
     private PageResponse<JournalEntryResponse> lessonTrades(UUID userId, JournalListQuery query, TradePeriod period) {
@@ -109,13 +113,12 @@ public class JournalServiceImpl implements JournalService {
                 query.source() != null ? query.source() : PerformanceSource.SIMULATED,
                 query.pairId(),
                 query.strategyId());
-        LessonTradePage found = statistics.lessonTrades(
-                filter,
-                query.lesson(),
-                settings.decimal(PerformanceServiceImpl.LATE_ENTRY_R),
-                settings.integer(PerformanceServiceImpl.AFTER_LOSS_MINUTES),
-                query.result() == null ? null : query.result().getSign(),
-                paging);
+        BigDecimal lateEntryR = settings.decimal(PerformanceServiceImpl.LATE_ENTRY_R);
+        int afterLossMinutes = settings.integer(PerformanceServiceImpl.AFTER_LOSS_MINUTES);
+        Integer resultSign = query.result() == null ? null : query.result().getSign();
+        LessonTradePage found = query.lesson() != null
+                ? statistics.lessonTrades(filter, query.lesson(), lateEntryR, afterLossMinutes, resultSign, paging)
+                : statistics.leakTrades(filter, query.leak(), lateEntryR, afterLossMinutes, resultSign, paging);
         Map<UUID, TradingJournal> byId = journal.findAllByUserIdAndIdIn(userId, found.journalIds()).stream()
                 .collect(Collectors.toMap(TradingJournal::getId, Function.identity()));
         List<TradingJournal> records = found.journalIds().stream()
