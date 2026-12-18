@@ -16,6 +16,24 @@ export interface GenerateResult {
   outputTokens: number;
   /** The model that answered, when it may be another than the one asked for. */
   model?: string;
+  /** The key that answered, as the key ledger names it; absent when no ledger is kept. */
+  keyId?: string;
+  /** What the call cost in US dollars, when the provider says so (OpenRouter); the free Gemini keys cost nothing. */
+  cost?: number;
+}
+
+/** Which key answered and what it cost, as a route adds them to its answer: the backend counts each key's use. */
+export interface Spent {
+  keyId?: string;
+  cost?: number;
+}
+
+/** The key and the cost of a result, each left out when the provider did not say. */
+export function spentOf(result: GenerateResult): Spent {
+  return {
+    ...(result.keyId === undefined ? {} : { keyId: result.keyId }),
+    ...(result.cost === undefined ? {} : { cost: result.cost }),
+  };
 }
 
 /** One turn of a conversation; the assistant's turns are the model's earlier answers. */

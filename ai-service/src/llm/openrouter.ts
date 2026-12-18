@@ -1,3 +1,4 @@
+import type { KeyLedger } from "./keys.js";
 import { LlmError, type ChatProvider, type ChatRequest, type GenerateResult } from "./provider.js";
 
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
@@ -17,6 +18,19 @@ export interface OpenRouterOptions {
   fetch?: typeof fetch;
   /** Told when the key is refused or its credit is used up, so an operator acts on it; the key is never named. */
   warn?: (message: string) => void;
+  /** Where each call's outcome is kept, for the administration page. */
+  ledger?: KeyLedger;
+}
+
+/** A failure OpenRouter answered with a status, which the key ledger keeps. */
+class HttpFailure extends LlmError {
+  constructor(
+    readonly status: number,
+    kind: LlmError["kind"],
+    message: string,
+  ) {
+    super(kind, message);
+  }
 }
 
 interface OpenRouterError {
@@ -34,7 +48,8 @@ interface OpenRouterResponse {
         error?: OpenRouterError | null;
       }[]
     | null;
-  usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
+  /** `cost` is in credits, one credit a US dollar, sent with every answer. */
+  usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number | null } | null;
   error?: OpenRouterError | null;
 }
 
@@ -52,6 +67,7 @@ export class OpenRouterProvider implements ChatProvider {
 
   private readonly url: string;
   private readonly fetchFn: typeof fetch;
+  private readonly keyId: string | undefined;
 
   constructor(private readonly options: OpenRouterOptions) {
     if (options.models.length === 0) {
@@ -59,6 +75,7 @@ export class OpenRouterProvider implements ChatProvider {
     }
     this.url = `${(options.baseUrl ?? OPENROUTER_BASE_URL).replace(/\/+$/, "")}/chat/completions`;
     this.fetchFn = options.fetch ?? fetch;
+    this.keyId = options.ledger?.register("openrouter", options.apiKey);
   }
 
   /** The request body. The lowest effort every model of the list accepts: reasoning counts in `max_tokens`. */
@@ -76,6 +93,32 @@ export class OpenRouterProvider implements ChatProvider {
   }
 
   async generateText(request: ChatRequest): Promise<GenerateResult> {
+    const { ledger } = this.options;
+    if (ledger === undefined || this.keyId === undefined) {
+      return this.send(request);
+    }
+    try {
+      const result = await this.send(request);
+      ledger.answered(this.keyId);
+      return { ...result, keyId: this.keyId };
+    } catch (error) {
+      if (error instanceof HttpFailure) {
+        // 403 is also a question a model's moderation refused, which says nothing about the key.
+        const state =
+          error.status === 401 || error.status === 402
+            ? "REFUSED"
+            : error.status === 429
+              ? "RATE_LIMITED"
+              : undefined;
+        ledger.failed(this.keyId, String(error.status), state);
+      } else if (error instanceof LlmError) {
+        ledger.failed(this.keyId, error.kind);
+      }
+      throw error;
+    }
+  }
+
+  private async send(request: ChatRequest): Promise<GenerateResult> {
     const timeout = AbortSignal.timeout(this.options.timeoutMs);
     const signal = request.signal === undefined ? timeout : AbortSignal.any([timeout, request.signal]);
     let response: Response;
@@ -116,6 +159,7 @@ export class OpenRouterProvider implements ChatProvider {
       inputTokens: payload.usage?.prompt_tokens ?? 0,
       outputTokens: payload.usage?.completion_tokens ?? 0,
       ...(payload.model ? { model: payload.model } : {}),
+      ...(typeof payload.usage?.cost === "number" ? { cost: payload.usage.cost } : {}),
     };
   }
 
@@ -129,18 +173,21 @@ export class OpenRouterProvider implements ChatProvider {
     if (status === 401 || status === 402 || status === 403) {
       // 403 is also what a question refused by a model's moderation answers with, so the reason is quoted.
       this.options.warn?.(`OpenRouter: check the key and its credit (HTTP ${status}): ${said}`);
-      return new LlmError("REJECTED", `OpenRouter refused the call (HTTP ${status}): ${said}`);
+      return new HttpFailure(status, "REJECTED", `OpenRouter refused the call (HTTP ${status}): ${said}`);
     }
     if (status === 429) {
-      return new LlmError("RATE_LIMITED", "OpenRouter rate limited the request (HTTP 429)");
+      return new HttpFailure(status, "RATE_LIMITED", "OpenRouter rate limited the request (HTTP 429)");
     }
     if (status === 408) {
-      return new LlmError("TIMEOUT", "OpenRouter's model did not answer in time (HTTP 408)");
+      return new HttpFailure(status, "TIMEOUT", "OpenRouter's model did not answer in time (HTTP 408)");
     }
     if (status >= 400 && status < 500) {
-      return new LlmError("REJECTED", `OpenRouter refused the request (HTTP ${status}): ${said}`);
+      return new HttpFailure(status, "REJECTED", `OpenRouter refused the request (HTTP ${status}): ${said}`);
     }
-    return new LlmError("UNAVAILABLE", `OpenRouter failed (${Number.isNaN(status) ? "no status" : `HTTP ${status}`})`);
+    if (Number.isNaN(status)) {
+      return new LlmError("UNAVAILABLE", "OpenRouter failed (no status)");
+    }
+    return new HttpFailure(status, "UNAVAILABLE", `OpenRouter failed (HTTP ${status})`);
   }
 }
 

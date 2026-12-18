@@ -5,6 +5,7 @@ import {
   type GenerateResult,
   type LlmProvider,
 } from "./provider.js";
+import type { KeyGroup, KeyLedger } from "./keys.js";
 
 export const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 
@@ -24,6 +25,9 @@ export interface GeminiOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Told of every key the provider refuses, so an operator replaces it; only the key's last characters are named. */
   warn?: (message: string) => void;
+  /** Where each call's outcome is kept per key, under `group`, for the administration page. */
+  ledger?: KeyLedger;
+  group?: KeyGroup;
 }
 
 interface GeminiPart {
@@ -38,9 +42,20 @@ interface GeminiResponse {
 
 /** The provider refuses the key, not the request: the same request may pass with another key. */
 class KeyRefusedError extends LlmError {
-  constructor(message: string) {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
     super("REJECTED", message);
   }
+}
+
+/** A failure as the key ledger keeps it: the HTTP status when it had one, else the kind. */
+function errorName(error: LlmError): string {
+  if (error instanceof KeyRefusedError) {
+    return String(error.status);
+  }
+  return error.kind === "RATE_LIMITED" ? "429" : error.kind;
 }
 
 /**
@@ -59,6 +74,8 @@ export class GeminiProvider implements LlmProvider {
   private readonly baseUrl: string;
   private readonly fetchFn: typeof fetch;
   private readonly sleep: (ms: number) => Promise<void>;
+  /** Each key's id in the ledger, in the order of `keys`; empty without a ledger. */
+  private readonly keyIds: readonly string[];
   private nextKey = 0;
 
   constructor(private readonly options: GeminiOptions) {
@@ -69,6 +86,8 @@ export class GeminiProvider implements LlmProvider {
     this.baseUrl = (options.baseUrl ?? GEMINI_BASE_URL).replace(/\/+$/, "");
     this.fetchFn = options.fetch ?? fetch;
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    const ledger = options.ledger;
+    this.keyIds = ledger === undefined ? [] : this.keys.map((key) => ledger.register(options.group ?? "news", key));
   }
 
   async generateJson(request: GenerateRequest): Promise<GenerateResult> {
@@ -110,12 +129,18 @@ export class GeminiProvider implements LlmProvider {
       try {
         const result = await this.call(this.keys[keyIndex] as string, model, body, signal);
         this.nextKey = keyIndex;
-        return result;
+        const keyId = this.keyIds[keyIndex];
+        if (keyId === undefined) {
+          return result;
+        }
+        this.options.ledger?.answered(keyId);
+        return { ...result, keyId };
       } catch (error) {
         if (!(error instanceof LlmError)) {
           throw error;
         }
         const keyRefused = error instanceof KeyRefusedError;
+        this.record(keyIndex, error, keyRefused);
         if (keyRefused) {
           this.options.warn?.(`${this.keyName(keyIndex)} was refused, replace it: ${error.message}`);
         }
@@ -134,6 +159,15 @@ export class GeminiProvider implements LlmProvider {
         }
         throw error;
       }
+    }
+  }
+
+  /** Keeps a failure against the key it went through. */
+  private record(keyIndex: number, error: LlmError, keyRefused: boolean): void {
+    const keyId = this.keyIds[keyIndex];
+    if (keyId !== undefined) {
+      const state = keyRefused ? "REFUSED" : error.kind === "RATE_LIMITED" ? "RATE_LIMITED" : undefined;
+      this.options.ledger?.failed(keyId, errorName(error), state);
     }
   }
 
@@ -203,7 +237,10 @@ export class GeminiProvider implements LlmProvider {
     if (!response.ok) {
       const refusal = await refusalOf(response);
       if (refusesTheKey(response.status, refusal.code)) {
-        throw new KeyRefusedError(`Gemini refused the key (HTTP ${response.status}): ${refusal.message}`);
+        throw new KeyRefusedError(
+          response.status,
+          `Gemini refused the key (HTTP ${response.status}): ${refusal.message}`,
+        );
       }
       throw new LlmError("REJECTED", `Gemini refused the request (HTTP ${response.status}): ${refusal.message}`);
     }

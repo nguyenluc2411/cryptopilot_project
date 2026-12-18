@@ -2,6 +2,8 @@ import { buildApp, SECRET_HEADER } from "./app.js";
 import { loadEnv } from "./config/env.js";
 import { createLimiter } from "./limiter/limiter.js";
 import { createChatProvider, createProvider } from "./llm/index.js";
+import { KeyLedger } from "./llm/keys.js";
+import { OpenRouterAccount } from "./llm/openrouterAccount.js";
 
 const env = loadEnv();
 const chatKeys = env.LLM_CHAT_API_KEY === undefined ? "LLM_API_KEY" : "LLM_CHAT_API_KEY";
@@ -10,17 +12,24 @@ const warnOf =
   (geminiKeys: string) =>
   (message: string): void =>
     app.log.warn({ geminiKeys }, message);
+const ledger = new KeyLedger();
 const app = buildApp({
   sharedSecret: env.AI_SERVICE_SHARED_SECRET,
-  provider: createProvider(env, fetch, warnOf("LLM_API_KEY")),
+  provider: createProvider(env, fetch, warnOf("LLM_API_KEY"), ledger),
   limiter: createLimiter({ requestsPerMinute: env.LLM_REQUESTS_PER_MINUTE, maxConcurrent: env.LLM_MAX_CONCURRENT }),
   chat: {
-    provider: createChatProvider(env, fetch, warnOf(chatKeys)),
+    provider: createChatProvider(env, fetch, warnOf(chatKeys), ledger),
     limiter: createLimiter({
       requestsPerMinute: env.LLM_CHAT_REQUESTS_PER_MINUTE,
       maxConcurrent: env.LLM_CHAT_MAX_CONCURRENT,
     }),
     budgetMs: env.LLM_CHAT_BUDGET_MS,
+  },
+  keys: {
+    ledger,
+    ...(env.OPENROUTER_API_KEY === undefined
+      ? {}
+      : { openRouter: new OpenRouterAccount({ apiKey: env.OPENROUTER_API_KEY }) }),
   },
   logger: { level: "info", redact: [`req.headers["${SECRET_HEADER}"]`, "req.headers.authorization"] },
 });

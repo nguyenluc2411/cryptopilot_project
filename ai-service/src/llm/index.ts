@@ -1,6 +1,7 @@
 import type { Env } from "../config/env.js";
 import { FallbackChatProvider } from "./fallback.js";
 import { GeminiProvider } from "./gemini.js";
+import type { KeyGroup, KeyLedger } from "./keys.js";
 import { OpenRouterProvider } from "./openrouter.js";
 import type { ChatProvider, LlmProvider } from "./provider.js";
 
@@ -8,8 +9,8 @@ import type { ChatProvider, LlmProvider } from "./provider.js";
 export type Warn = (message: string) => void;
 
 /** The provider the environment names. Adding one is a case here and a class beside GeminiProvider. */
-export function createProvider(env: Env, fetchFn: typeof fetch = fetch, warn?: Warn): LlmProvider {
-  return build(env, env.LLM_API_KEY, env.LLM_TIMEOUT_MS, true, fetchFn, warn);
+export function createProvider(env: Env, fetchFn: typeof fetch = fetch, warn?: Warn, ledger?: KeyLedger): LlmProvider {
+  return build(env, env.LLM_API_KEY, env.LLM_TIMEOUT_MS, true, fetchFn, warn, ledger, "news");
 }
 
 /** What the free Gemini keys answer with when the administrator chose another maker's model. */
@@ -32,18 +33,26 @@ function onGemini(gemini: ChatProvider): ChatProvider {
  * credit is used up; OPENROUTER_FIRST=false asks the free keys first. The first of the two is not retried, so the
  * second has time left; the deadline of the question ends the last one.
  */
-export function createChatProvider(env: Env, fetchFn: typeof fetch = fetch, warn?: Warn): ChatProvider {
+export function createChatProvider(
+  env: Env,
+  fetchFn: typeof fetch = fetch,
+  warn?: Warn,
+  ledger?: KeyLedger,
+): ChatProvider {
   const apiKeys = env.LLM_CHAT_API_KEY ?? env.LLM_API_KEY;
   if (env.OPENROUTER_API_KEY === undefined) {
-    return onGemini(build(env, apiKeys, env.LLM_CHAT_TIMEOUT_MS, true, fetchFn, warn));
+    return onGemini(build(env, apiKeys, env.LLM_CHAT_TIMEOUT_MS, true, fetchFn, warn, ledger, "chat"));
   }
-  const free = onGemini(build(env, apiKeys, env.LLM_CHAT_TIMEOUT_MS, env.OPENROUTER_FIRST, fetchFn, warn));
+  const free = onGemini(
+    build(env, apiKeys, env.LLM_CHAT_TIMEOUT_MS, env.OPENROUTER_FIRST, fetchFn, warn, ledger, "chat"),
+  );
   const paid = new OpenRouterProvider({
     apiKey: env.OPENROUTER_API_KEY,
     models: env.OPENROUTER_CHAT_MODELS,
     timeoutMs: env.LLM_CHAT_TIMEOUT_MS,
     fetch: fetchFn,
     ...(warn !== undefined ? { warn } : {}),
+    ...(ledger !== undefined ? { ledger } : {}),
   });
   return env.OPENROUTER_FIRST
     ? new FallbackChatProvider(paid, free, warn)
@@ -57,6 +66,8 @@ function build(
   retry: boolean,
   fetchFn: typeof fetch,
   warn: Warn | undefined,
+  ledger: KeyLedger | undefined,
+  group: KeyGroup,
 ): LlmProvider {
   switch (env.LLM_PROVIDER) {
     case "gemini":
@@ -66,6 +77,7 @@ function build(
         retry,
         fetch: fetchFn,
         ...(warn !== undefined ? { warn } : {}),
+        ...(ledger !== undefined ? { ledger, group } : {}),
         ...(env.LLM_BASE_URL !== undefined ? { baseUrl: env.LLM_BASE_URL } : {}),
         ...(env.GEMINI_THINKING_LEVEL !== undefined ? { thinkingLevel: env.GEMINI_THINKING_LEVEL } : {}),
       });

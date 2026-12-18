@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Spent } from "../llm/provider.js";
 
 export const SENTIMENTS = ["BULLISH", "NEUTRAL", "BEARISH"] as const;
 
@@ -54,7 +55,7 @@ export const NEWS_SUMMARY_RESPONSE_SCHEMA: Record<string, unknown> = {
   propertyOrdering: ["title", "summary", "body", "sentiment"],
 };
 
-export interface NewsSummaryResponse extends NewsSummaryAnswer {
+export interface NewsSummaryResponse extends NewsSummaryAnswer, Spent {
   model: string;
   inputTokens: number;
   outputTokens: number;

@@ -1,6 +1,6 @@
 import type Bottleneck from "bottleneck";
 import type { FastifyInstance } from "fastify";
-import { LlmError, type LlmProvider } from "../llm/provider.js";
+import { LlmError, spentOf, type LlmProvider } from "../llm/provider.js";
 import { newsSummaryUserPrompt, unfence } from "../prompts/newsSummary.js";
 import {
   NEWS_SUMMARY_RESPONSE_SCHEMA,
@@ -51,6 +51,7 @@ export function registerNewsSummary(app: FastifyInstance, deps: NewsSummaryRoute
         model: input.model,
         inputTokens: result.inputTokens,
         outputTokens: result.outputTokens,
+        ...spentOf(result),
       };
       return reply.send(body);
     } catch (error) {

@@ -3,6 +3,7 @@ import type Bottleneck from "bottleneck";
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
 import type { LlmProvider } from "./llm/provider.js";
 import { registerChat, type ChatRouteDeps } from "./routes/chat.js";
+import { registerKeys, type KeysRouteDeps } from "./routes/keys.js";
 import { registerNewsSummary } from "./routes/newsSummary.js";
 import { registerPerformanceReview } from "./routes/performanceReview.js";
 
@@ -15,6 +16,8 @@ export interface AppDeps {
   limiter: Bottleneck;
   /** The assistant's provider and limiter (NSF-16); the news ones when not given. */
   chat?: ChatRouteDeps;
+  /** The keys' state for the administration page; without it there is no `/v1/keys`. */
+  keys?: KeysRouteDeps;
   logger?: FastifyServerOptions["logger"];
 }
 
@@ -46,6 +49,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const chat = deps.chat ?? { provider: deps.provider, limiter: deps.limiter };
   registerChat(app, chat);
   registerPerformanceReview(app, chat);
+  if (deps.keys !== undefined) {
+    registerKeys(app, deps.keys);
+  }
   return app;
 }
 
