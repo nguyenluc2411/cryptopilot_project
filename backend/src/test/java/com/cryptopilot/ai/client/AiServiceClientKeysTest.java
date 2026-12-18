@@ -173,6 +173,22 @@ class AiServiceClientKeysTest {
     }
 
     @Test
+    void UC50_aTimeThatIsNotAnInstant_isLeftOut_andTheRestIsRead() {
+        answer.set("{\"keys\":[{\"id\":\"news:ab12\",\"group\":\"news\",\"last4\":\"ab12\",\"state\":\"OK\","
+                + "\"lastUsedAt\":\"yesterday\",\"lastErrorAt\":\"2026-12-18T07:05:00Z\",\"lastError\":\"429\"}],"
+                + "\"openRouter\":{\"totalCredits\":\"ten\",\"keyExpiresAt\":\"soon\",\"keyUsageDaily\":0.5}}");
+
+        AiServiceKeys keys = client(AiUsageListener.NONE).keys();
+
+        assertThat(keys.keys())
+                .containsExactly(new AiServiceKeys.Key(
+                        "news:ab12", "news", "ab12", "OK", null, Instant.parse("2026-12-18T07:05:00Z"), "429"));
+        assertThat(keys.openRouter().keyExpiresAt()).isNull();
+        assertThat(keys.openRouter().totalCredits()).isNull();
+        assertThat(keys.openRouter().keyUsageDaily()).isEqualByComparingTo("0.5");
+    }
+
+    @Test
     void UC50_theKeysOfAnAiServiceThatFails_orIsNotConfigured_areAnAiServiceException() {
         status.set(503);
         answer.set("{\"code\":\"UNAVAILABLE\",\"retryable\":true}");

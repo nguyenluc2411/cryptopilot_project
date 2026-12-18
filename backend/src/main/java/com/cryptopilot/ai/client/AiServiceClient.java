@@ -21,6 +21,7 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -225,9 +226,17 @@ public class AiServiceClient implements AutoCloseable {
         return value.isNumber() ? value.decimalValue() : null;
     }
 
+    /** A time the AI Service gave, or {@code null} for none or one that is not an ISO instant: the page does without. */
     private static Instant instant(JsonNode value) {
         String text = blankToNull(value.asString(null));
-        return text == null ? null : Instant.parse(text);
+        if (text == null) {
+            return null;
+        }
+        try {
+            return Instant.parse(text);
+        } catch (DateTimeParseException e) {
+            return null;
+        }
     }
 
     /** The review in one language, or {@code null} when the answer has none. */
