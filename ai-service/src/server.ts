@@ -54,3 +54,5 @@ process.on("SIGINT", () => void shutdown());
 process.on("SIGTERM", () => void shutdown());
 
 await app.listen({ host: env.HOST, port: env.PORT });
+// A broken key shows on the administration page before anything needs it.
+void ledger.checkIfDue();

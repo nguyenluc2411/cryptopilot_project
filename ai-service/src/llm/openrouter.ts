@@ -1,4 +1,4 @@
-import type { KeyGroup, KeyLedger } from "./keys.js";
+import { KEY_CHECK_TIMEOUT_MS, type KeyGroup, type KeyLedger } from "./keys.js";
 import {
   LlmError,
   type ChatRequest,
@@ -73,6 +73,7 @@ interface OpenRouterResponse {
 export class OpenRouterProvider implements LlmProvider {
   readonly name = "openrouter";
 
+  private readonly baseUrl: string;
   private readonly url: string;
   private readonly fetchFn: typeof fetch;
   private readonly keyId: string | undefined;
@@ -81,9 +82,38 @@ export class OpenRouterProvider implements LlmProvider {
     if (options.models.length === 0) {
       throw new Error("OpenRouter needs at least one model");
     }
-    this.url = `${(options.baseUrl ?? OPENROUTER_BASE_URL).replace(/\/+$/, "")}/chat/completions`;
+    this.baseUrl = (options.baseUrl ?? OPENROUTER_BASE_URL).replace(/\/+$/, "");
+    this.url = `${this.baseUrl}/chat/completions`;
     this.fetchFn = options.fetch ?? fetch;
     this.keyId = options.ledger?.register(options.group ?? "openrouter", options.apiKey);
+    options.ledger?.addCheck(() => this.checkKey());
+  }
+
+  /**
+   * Checks the key without a model call (UC-50): reading the key's own record spends no credit. A key OpenRouter does not
+   * know is marked refused; one it knows and nothing was known of, working. Running out of credit does not show here,
+   * only on a call; any other failure changes nothing.
+   */
+  async checkKey(): Promise<void> {
+    const { ledger } = this.options;
+    if (ledger === undefined || this.keyId === undefined) {
+      return;
+    }
+    let response: Response;
+    try {
+      response = await this.fetchFn(`${this.baseUrl}/key`, {
+        headers: { authorization: `Bearer ${this.options.apiKey}` },
+        signal: AbortSignal.timeout(KEY_CHECK_TIMEOUT_MS),
+      });
+    } catch {
+      return;
+    }
+    await response.body?.cancel();
+    if (response.ok) {
+      ledger.verified(this.keyId);
+    } else if (response.status === 401 || response.status === 402) {
+      ledger.failed(this.keyId, String(response.status), "REFUSED");
+    }
   }
 
   /** The request body. The lowest effort every model of the list accepts: reasoning counts in `max_tokens`. */

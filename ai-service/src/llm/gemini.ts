@@ -5,7 +5,7 @@ import {
   type GenerateResult,
   type LlmProvider,
 } from "./provider.js";
-import type { KeyGroup, KeyLedger } from "./keys.js";
+import { KEY_CHECK_TIMEOUT_MS, type KeyGroup, type KeyLedger } from "./keys.js";
 
 export const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 
@@ -97,6 +97,45 @@ export class GeminiProvider implements LlmProvider {
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     const ledger = options.ledger;
     this.keyIds = ledger === undefined ? [] : this.keys.map((key) => ledger.register(options.group ?? "news", key));
+    ledger?.addCheck(() => this.checkKeys());
+  }
+
+  /**
+   * Checks every key without a model call (UC-50): listing one model spends no token and no generation quota. A key
+   * Gemini refuses is marked refused and a rate limited one rate limited; one it accepts and nothing was known of is
+   * marked working. A check that fails for another reason, a server error or a timeout, changes nothing.
+   */
+  async checkKeys(): Promise<void> {
+    const ledger = this.options.ledger;
+    if (ledger === undefined) {
+      return;
+    }
+    await Promise.all(
+      this.keys.map(async (key, index) => {
+        const keyId = this.keyIds[index] as string;
+        let response: Response;
+        try {
+          response = await this.fetchFn(`${this.baseUrl}/models?pageSize=1`, {
+            headers: { "x-goog-api-key": key },
+            signal: AbortSignal.timeout(KEY_CHECK_TIMEOUT_MS),
+          });
+        } catch {
+          return;
+        }
+        if (response.ok) {
+          await response.body?.cancel();
+          ledger.verified(keyId);
+        } else if (response.status === 429) {
+          await response.body?.cancel();
+          ledger.failed(keyId, "429", "RATE_LIMITED");
+        } else {
+          const refusal = await refusalOf(response);
+          if (refusesTheKey(response.status, refusal.code)) {
+            ledger.failed(keyId, String(response.status), "REFUSED");
+          }
+        }
+      }),
+    );
   }
 
   async generateJson(request: GenerateRequest): Promise<GenerateResult> {
