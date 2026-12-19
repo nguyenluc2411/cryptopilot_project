@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GEMINI_BASE_URL, GeminiProvider, type GeminiOptions } from "../src/llm/gemini.js";
+import { GEMINI_BASE_URL, GeminiProvider, keysCannotAnswer, type GeminiOptions } from "../src/llm/gemini.js";
 import { LlmError, type ChatRequest, type GenerateRequest } from "../src/llm/provider.js";
 
 const REQUEST: GenerateRequest = {
@@ -149,6 +149,23 @@ describe("GeminiProvider", () => {
 
     await expect(provider(fetch).generateJson(REQUEST)).rejects.toMatchObject({ kind: "REJECTED", retryable: false });
     expect(calls).toHaveLength(2);
+  });
+
+  it("NSF11 the keys could not answer when all were refused or limited or Gemini failed, never for a refused request", async () => {
+    const refusedKeys: unknown = await provider(scriptedFetch([status(401), status(401)]).fetch)
+      .generateJson(REQUEST)
+      .catch((error: unknown) => error);
+    const refusedRequest: unknown = await provider(scriptedFetch([status(400)]).fetch)
+      .generateJson(REQUEST)
+      .catch((error: unknown) => error);
+
+    expect(keysCannotAnswer(refusedKeys as LlmError)).toBe(true);
+    for (const kind of ["RATE_LIMITED", "UNAVAILABLE", "TIMEOUT"] as const) {
+      expect(keysCannotAnswer(new LlmError(kind, kind))).toBe(true);
+    }
+    expect(refusedRequest).toMatchObject({ kind: "REJECTED" });
+    expect(keysCannotAnswer(refusedRequest as LlmError)).toBe(false);
+    expect(keysCannotAnswer(new LlmError("BAD_RESPONSE", "no text"))).toBe(false);
   });
 
   it.each([

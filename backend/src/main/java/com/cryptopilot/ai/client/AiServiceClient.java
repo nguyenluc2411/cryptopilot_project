@@ -13,18 +13,23 @@ import com.cryptopilot.ai.model.PerformanceReviewTexts;
 import com.cryptopilot.ai.model.ReviewPoint;
 import com.cryptopilot.ai.model.enums.SenderRole;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -48,20 +53,40 @@ public class AiServiceClient implements AutoCloseable {
      */
     public static final String BUDGET_HEADER = "x-request-budget-ms";
 
+    /** How long the keys' state may take: the AI Service reads OpenRouter's credit for at most 10 seconds. */
+    static final Duration KEYS_TIMEOUT = Duration.ofSeconds(15);
+
+    private static final Logger log = LoggerFactory.getLogger(AiServiceClient.class);
+
     private final AiServiceProperties properties;
     private final JsonMapper json;
+    private final AiUsageListener usage;
     private final HttpClient http;
 
     public AiServiceClient(AiServiceProperties properties, JsonMapper json) {
+        this(properties, json, AiUsageListener.NONE);
+    }
+
+    /** A client that tells {@code usage} of every answer naming the key it came from (UC-50). */
+    public AiServiceClient(AiServiceProperties properties, JsonMapper json, AiUsageListener usage) {
         this.properties = Objects.requireNonNull(properties, "properties must not be null");
         this.json = Objects.requireNonNull(json, "json must not be null");
+        this.usage = Objects.requireNonNull(usage, "usage must not be null");
         this.http = HttpClient.newBuilder()
                 .connectTimeout(properties.connectTimeout())
                 .build();
     }
 
-    /** {@code POST /v1/news/summary}. */
+    /** {@code POST /v1/news/summary} with the free keys only. */
     public NewsSummaryResult summarizeNews(NewsSummaryRequest request) {
+        return summarizeNews(request, false);
+    }
+
+    /**
+     * {@code POST /v1/news/summary}; with {@code backup} the AI Service may ask the paid backup when every free key
+     * fails (UC-50), which the caller has checked the administrator allows.
+     */
+    public NewsSummaryResult summarizeNews(NewsSummaryRequest request, boolean backup) {
         requireConfigured();
         Map<String, Object> article = new LinkedHashMap<>();
         article.put("title", request.title());
@@ -78,7 +103,11 @@ public class AiServiceClient implements AutoCloseable {
         if (request.feedback() != null) {
             body.put("feedback", request.feedback());
         }
+        if (backup) {
+            body.put("backup", true);
+        }
         JsonNode answer = post("/v1/news/summary", body, properties.requestTimeout(), Map.of());
+        report(answer, request.model());
         return new NewsSummaryResult(
                 text(answer, "title"),
                 text(answer, "summary"),
@@ -115,6 +144,7 @@ public class AiServiceClient implements AutoCloseable {
                 body,
                 request.timeout(),
                 Map.of(BUDGET_HEADER, Long.toString(request.timeout().toMillis())));
+        report(answer, request.model());
         return new AiChatAnswer(
                 text(answer, "text"),
                 answer.path("model").asString(request.model()),
@@ -140,11 +170,85 @@ public class AiServiceClient implements AutoCloseable {
                 body,
                 call.timeout(),
                 Map.of(BUDGET_HEADER, Long.toString(call.timeout().toMillis())));
+        report(answer, call.model());
         return new PerformanceReviewAnswer(
                 new PerformanceReviewTexts(content(answer, "vi"), content(answer, "en")),
                 answer.path("model").asString(call.model()),
                 answer.path("inputTokens").asInt(0),
                 answer.path("outputTokens").asInt(0));
+    }
+
+    /**
+     * {@code GET /v1/keys} (UC-50): the state of the AI Service's keys, each by its last four characters, and the
+     * OpenRouter credit. Nothing is generated, so it costs nothing.
+     */
+    public AiServiceKeys keys() {
+        requireConfigured();
+        JsonNode answer = send(request("/v1/keys", KEYS_TIMEOUT, Map.of()).GET().build());
+        List<AiServiceKeys.Key> keys = new ArrayList<>();
+        for (JsonNode key : answer.path("keys")) {
+            keys.add(new AiServiceKeys.Key(
+                    key.path("id").asString(""),
+                    key.path("group").asString(""),
+                    key.path("last4").asString(""),
+                    key.path("state").asString("UNUSED"),
+                    instant(key.path("lastUsedAt")),
+                    instant(key.path("lastErrorAt")),
+                    key.path("lastError").asString(null)));
+        }
+        JsonNode balance = answer.path("openRouter");
+        AiServiceKeys.OpenRouterBalance openRouter = balance.isObject()
+                ? new AiServiceKeys.OpenRouterBalance(
+                        decimal(balance.path("totalCredits")),
+                        decimal(balance.path("totalUsage")),
+                        decimal(balance.path("keyLimit")),
+                        decimal(balance.path("keyLimitRemaining")),
+                        balance.path("keyLimitReset").asString(null),
+                        decimal(balance.path("keyUsage")),
+                        decimal(balance.path("keyUsageDaily")),
+                        decimal(balance.path("keyUsageMonthly")),
+                        instant(balance.path("keyExpiresAt")))
+                : null;
+        return new AiServiceKeys(
+                keys, openRouter, blankToNull(answer.path("newsBackupModel").asString(null)));
+    }
+
+    /**
+     * Tells the listener what an answer spent, when the AI Service named the key; an older AI Service names none and
+     * nothing is counted. The listener failing never fails the answer: the tokens are spent either way.
+     */
+    private void report(JsonNode answer, String model) {
+        String keyId = blankToNull(answer.path("keyId").asString(null));
+        if (keyId == null) {
+            return;
+        }
+        try {
+            usage.answered(new AiCallUsage(
+                    keyId,
+                    answer.path("model").asString(model),
+                    answer.path("inputTokens").asInt(0),
+                    answer.path("outputTokens").asInt(0),
+                    decimal(answer.path("cost"))));
+        } catch (RuntimeException e) {
+            log.warn("the use of AI key {} was not counted", keyId, e);
+        }
+    }
+
+    private static BigDecimal decimal(JsonNode value) {
+        return value.isNumber() ? value.decimalValue() : null;
+    }
+
+    /** A time the AI Service gave, or {@code null} for none or one that is not an ISO instant: the page does without. */
+    private static Instant instant(JsonNode value) {
+        String text = blankToNull(value.asString(null));
+        if (text == null) {
+            return null;
+        }
+        try {
+            return Instant.parse(text);
+        } catch (DateTimeParseException e) {
+            return null;
+        }
     }
 
     /** The review in one language, or {@code null} when the answer has none. */
@@ -185,15 +289,23 @@ public class AiServiceClient implements AutoCloseable {
     }
 
     private JsonNode post(String path, Object body, Duration timeout, Map<String, String> headers) {
-        URI uri = properties.url().resolve(path);
-        HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
-                .timeout(timeout)
+        return send(request(path, timeout, headers)
                 .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
+                .build());
+    }
+
+    private HttpRequest.Builder request(String path, Duration timeout, Map<String, String> headers) {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(properties.url().resolve(path))
+                .timeout(timeout)
                 .header("Accept", "application/json")
                 .header(SECRET_HEADER, properties.sharedSecret());
         headers.forEach(builder::header);
-        HttpRequest request = builder.POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
-                .build();
+        return builder;
+    }
+
+    private JsonNode send(HttpRequest request) {
+        URI uri = request.uri();
         HttpResponse<String> response;
         try {
             response = http.send(request, HttpResponse.BodyHandlers.ofString());

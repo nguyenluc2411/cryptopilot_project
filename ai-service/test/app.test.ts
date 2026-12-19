@@ -152,6 +152,133 @@ describe("POST /v1/news/summary", () => {
   });
 });
 
+describe("POST /v1/news/summary with the paid backup", () => {
+  const ANSWER = '{"title":"t","summary":"s","body":"b","sentiment":"BEARISH"}';
+  const failing = (kind: LlmError["kind"]) =>
+    new FakeProvider(() => {
+      throw new LlmError(kind, `free keys: ${kind}`);
+    });
+  const backupAnswering = () =>
+    new FakeProvider(() => ({
+      text: ANSWER,
+      inputTokens: 900,
+      outputTokens: 400,
+      model: "google/gemini-3.5-flash-lite",
+      keyId: "news_backup:d8db",
+      cost: 0.0004,
+    }));
+
+  function send(free: LlmProvider, backup: LlmProvider | undefined, payload: unknown, budgetMs?: number) {
+    const built = buildApp({
+      sharedSecret: SECRET,
+      provider: free,
+      limiter: new Bottleneck(),
+      ...(backup === undefined ? {} : { newsBackup: backup }),
+      ...(budgetMs === undefined ? {} : { newsBudgetMs: budgetMs }),
+    });
+    apps.push(built);
+    return built.inject({
+      method: "POST",
+      url: "/v1/news/summary",
+      payload: payload as object,
+      headers: { [SECRET_HEADER]: SECRET },
+    });
+  }
+
+  it.each(["RATE_LIMITED", "UNAVAILABLE", "TIMEOUT"] as const)(
+    "NSF11 the backup answers when the free keys fail (%s) and the backend allows it, naming its model, key and cost",
+    async (kind) => {
+      const free = failing(kind);
+      const backup = backupAnswering();
+
+      const response = await send(free, backup, { ...BODY, backup: true });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({
+        title: "t",
+        summary: "s",
+        body: "b",
+        sentiment: "BEARISH",
+        model: "google/gemini-3.5-flash-lite",
+        inputTokens: 900,
+        outputTokens: 400,
+        keyId: "news_backup:d8db",
+        cost: 0.0004,
+      });
+      const { signal, ...asked } = backup.requests[0] ?? {};
+      expect(asked).toEqual(free.requests[0]);
+      expect(signal).toBeInstanceOf(AbortSignal);
+    },
+  );
+
+  it("NSF11 the backup is never asked when the free keys answer", async () => {
+    const backup = backupAnswering();
+
+    const response = await send(new FakeProvider(() => ({ text: ANSWER, inputTokens: 1, outputTokens: 1 })), backup, {
+      ...BODY,
+      backup: true,
+    });
+
+    expect(response.json()).toMatchObject({ model: "gemini-test-lite" });
+    expect(backup.requests).toHaveLength(0);
+  });
+
+  it.each([{}, { backup: false }])("NSF11 the backup is never asked unless the backend allows it: %o", async (allowed) => {
+    const backup = backupAnswering();
+
+    const response = await send(failing("RATE_LIMITED"), backup, { ...BODY, ...allowed });
+
+    expect(response.statusCode).toBe(429);
+    expect(backup.requests).toHaveLength(0);
+  });
+
+  it("NSF11 without an OpenRouter key there is no backup to ask", async () => {
+    const response = await send(failing("RATE_LIMITED"), undefined, { ...BODY, backup: true });
+
+    expect(response.json()).toEqual({ code: "LLM_RATE_LIMITED", retryable: true, message: "free keys: RATE_LIMITED" });
+  });
+
+  it("NSF11 a failure that is the request's own is not sent to the backup", async () => {
+    for (const free of [
+      failing("REJECTED"),
+      failing("BAD_RESPONSE"),
+      new FakeProvider(() => ({ text: "not json", inputTokens: 1, outputTokens: 1 })),
+    ]) {
+      const backup = backupAnswering();
+
+      const response = await send(free, backup, { ...BODY, backup: true });
+
+      expect(response.statusCode).toBe(502);
+      expect(backup.requests).toHaveLength(0);
+    }
+  });
+
+  it("NSF11 the backup is not asked when too little of the budget is left", async () => {
+    const backup = backupAnswering();
+
+    const response = await send(failing("TIMEOUT"), backup, { ...BODY, backup: true }, 5_000);
+
+    expect(response.statusCode).toBe(504);
+    expect(backup.requests).toHaveLength(0);
+  });
+
+  it("NSF11 a backup refused for good leaves the free keys' failure, which may pass at the next run", async () => {
+    const refused = await send(failing("RATE_LIMITED"), failing("REJECTED"), { ...BODY, backup: true });
+    const slow = await send(failing("RATE_LIMITED"), failing("TIMEOUT"), { ...BODY, backup: true });
+
+    expect(refused.json()).toEqual({ code: "LLM_RATE_LIMITED", retryable: true, message: "free keys: RATE_LIMITED" });
+    expect(slow.json()).toEqual({ code: "LLM_TIMEOUT", retryable: true, message: "free keys: TIMEOUT" });
+  });
+
+  it("NSF11 the backup's answer outside the shape is a bad response, never a summary", async () => {
+    const backup = new FakeProvider(() => ({ text: '{"title":"t"}', inputTokens: 1, outputTokens: 1 }));
+
+    const response = await send(failing("RATE_LIMITED"), backup, { ...BODY, backup: true });
+
+    expect(response.json()).toMatchObject({ code: "LLM_BAD_RESPONSE", retryable: false });
+  });
+});
+
 describe("GET /health", () => {
   it("answers without the secret and names the provider", async () => {
     const provider = new FakeProvider(() => ({ text: "{}", inputTokens: 0, outputTokens: 0 }));
