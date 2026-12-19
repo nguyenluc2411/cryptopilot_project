@@ -16,6 +16,10 @@ export interface AppDeps {
   limiter: Bottleneck;
   /** The assistant's provider and limiter (NSF-16); the news ones when not given. */
   chat?: ChatRouteDeps;
+  /** The news summaries' paid backup, asked only when the backend allows it; none without an OpenRouter key. */
+  newsBackup?: LlmProvider;
+  /** How long one news summary may take here, backup included. */
+  newsBudgetMs?: number;
   /** The keys' state for the administration page; without it there is no `/v1/keys`. */
   keys?: KeysRouteDeps;
   logger?: FastifyServerOptions["logger"];
@@ -45,7 +49,12 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     }
   });
 
-  registerNewsSummary(app, { provider: deps.provider, limiter: deps.limiter });
+  registerNewsSummary(app, {
+    provider: deps.provider,
+    limiter: deps.limiter,
+    ...(deps.newsBackup === undefined ? {} : { backup: deps.newsBackup }),
+    ...(deps.newsBudgetMs === undefined ? {} : { budgetMs: deps.newsBudgetMs }),
+  });
   const chat = deps.chat ?? { provider: deps.provider, limiter: deps.limiter };
   registerChat(app, chat);
   registerPerformanceReview(app, chat);

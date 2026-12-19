@@ -1,7 +1,7 @@
 import { buildApp, SECRET_HEADER } from "./app.js";
 import { loadEnv } from "./config/env.js";
 import { createLimiter } from "./limiter/limiter.js";
-import { createChatProvider, createProvider } from "./llm/index.js";
+import { createChatProvider, createNewsBackupProvider, createProvider } from "./llm/index.js";
 import { KeyLedger } from "./llm/keys.js";
 import { OpenRouterAccount } from "./llm/openrouterAccount.js";
 
@@ -13,6 +13,7 @@ const warnOf =
   (message: string): void =>
     app.log.warn({ geminiKeys }, message);
 const ledger = new KeyLedger();
+const newsBackup = createNewsBackupProvider(env, fetch, warnOf("LLM_API_KEY"), ledger);
 const app = buildApp({
   sharedSecret: env.AI_SERVICE_SHARED_SECRET,
   provider: createProvider(env, fetch, warnOf("LLM_API_KEY"), ledger),
@@ -25,11 +26,16 @@ const app = buildApp({
     }),
     budgetMs: env.LLM_CHAT_BUDGET_MS,
   },
+  ...(newsBackup === undefined ? {} : { newsBackup }),
+  newsBudgetMs: env.LLM_NEWS_BUDGET_MS,
   keys: {
     ledger,
     ...(env.OPENROUTER_API_KEY === undefined
       ? {}
-      : { openRouter: new OpenRouterAccount({ apiKey: env.OPENROUTER_API_KEY }) }),
+      : {
+          openRouter: new OpenRouterAccount({ apiKey: env.OPENROUTER_API_KEY }),
+          newsBackupModel: env.OPENROUTER_NEWS_MODEL,
+        }),
   },
   logger: { level: "info", redact: [`req.headers["${SECRET_HEADER}"]`, "req.headers.authorization"] },
 });

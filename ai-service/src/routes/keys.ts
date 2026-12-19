@@ -7,6 +7,8 @@ export interface KeysRouteDeps {
   ledger: KeyLedger;
   /** The OpenRouter account, when the assistant has an OpenRouter key. */
   openRouter?: { balance(): Promise<OpenRouterBalance> };
+  /** The model the news summaries fall back to on OpenRouter, when there is a backup. */
+  newsBackupModel?: string;
 }
 
 /**
@@ -18,6 +20,7 @@ export function registerKeys(app: FastifyInstance, deps: KeysRouteDeps): void {
     const body: KeysResponse = {
       keys: deps.ledger.list(),
       openRouter: deps.openRouter === undefined ? null : await deps.openRouter.balance(),
+      newsBackupModel: deps.newsBackupModel ?? null,
     };
     return reply.send(body);
   });

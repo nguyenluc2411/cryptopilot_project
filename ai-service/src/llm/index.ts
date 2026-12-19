@@ -59,6 +59,31 @@ export function createChatProvider(
     : new FallbackChatProvider(free, paid, warn);
 }
 
+/**
+ * The news summaries' backup: the OpenRouter key under a group of its own, on the one model chosen for the news, asked
+ * only when every free key failed and the backend says the administrator turned the backup on. None without an
+ * OpenRouter key. No retry: OpenRouter already moves to another host inside the call.
+ */
+export function createNewsBackupProvider(
+  env: Env,
+  fetchFn: typeof fetch = fetch,
+  warn?: Warn,
+  ledger?: KeyLedger,
+): LlmProvider | undefined {
+  if (env.OPENROUTER_API_KEY === undefined) {
+    return undefined;
+  }
+  return new OpenRouterProvider({
+    apiKey: env.OPENROUTER_API_KEY,
+    models: [env.OPENROUTER_NEWS_MODEL],
+    timeoutMs: env.LLM_TIMEOUT_MS,
+    fetch: fetchFn,
+    group: "news_backup",
+    ...(warn !== undefined ? { warn } : {}),
+    ...(ledger !== undefined ? { ledger } : {}),
+  });
+}
+
 function build(
   env: Env,
   apiKeys: readonly string[],

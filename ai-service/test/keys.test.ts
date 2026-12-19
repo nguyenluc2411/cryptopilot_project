@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { buildApp, SECRET_HEADER } from "../src/app.js";
 import type { Env } from "../src/config/env.js";
 import { GeminiProvider } from "../src/llm/gemini.js";
-import { createChatProvider, createProvider } from "../src/llm/index.js";
+import { createChatProvider, createNewsBackupProvider, createProvider } from "../src/llm/index.js";
 import { KeyLedger } from "../src/llm/keys.js";
 import { OpenRouterProvider } from "../src/llm/openrouter.js";
 import { OpenRouterAccount, type OpenRouterBalance } from "../src/llm/openrouterAccount.js";
@@ -200,7 +200,7 @@ describe("the providers report every call to the key ledger", () => {
     await expect(openRouter(late.fetch, ledger).generateText(CHAT)).rejects.toMatchObject({ kind: "UNAVAILABLE" });
   });
 
-  it("UC50 the factories put the news keys, the assistant's Gemini keys and the OpenRouter key in their groups", () => {
+  it("UC50 the factories put the news keys, the assistant's keys and the news backup's key in their groups", () => {
     const ledger = new KeyLedger();
     const env = {
       LLM_PROVIDER: "gemini",
@@ -211,12 +211,15 @@ describe("the providers report every call to the key ledger", () => {
       OPENROUTER_API_KEY: "or-5555",
       OPENROUTER_CHAT_MODELS: ["google/gemini-3.5-flash-lite"],
       OPENROUTER_FIRST: true,
+      OPENROUTER_NEWS_MODEL: "google/gemini-3.5-flash-lite",
     } as unknown as Env;
 
     createProvider(env, fetch, undefined, ledger);
     createChatProvider(env, fetch, undefined, ledger);
+    expect(createNewsBackupProvider(env, fetch, undefined, ledger)).toBeInstanceOf(OpenRouterProvider);
     const geminiOnly = { ...env, OPENROUTER_API_KEY: undefined, LLM_CHAT_API_KEY: ["solo-6666"] };
     createChatProvider(geminiOnly, fetch, undefined, ledger);
+    expect(createNewsBackupProvider(geminiOnly, fetch, undefined, ledger)).toBeUndefined();
 
     expect(ledger.list().map((key) => key.id)).toEqual([
       "news:1111",
@@ -224,8 +227,10 @@ describe("the providers report every call to the key ledger", () => {
       "news:3333",
       "chat:4444",
       "openrouter:5555",
+      "news_backup:5555",
       "chat:6666",
     ]);
+    expect(ledger.list().find((key) => key.id === "news_backup:5555")).toMatchObject({ group: "news_backup" });
   });
 });
 
@@ -315,14 +320,22 @@ describe("GET /v1/keys and the key of each answer", () => {
     const ledger = new KeyLedger(() => T0);
     ledger.register("news", "key-ab12");
     const balance = { totalCredits: 10 } as OpenRouterBalance;
-    const built = app(new FakeProvider(), { ledger, openRouter: { balance: async () => balance } });
+    const built = app(new FakeProvider(), {
+      ledger,
+      openRouter: { balance: async () => balance },
+      newsBackupModel: "google/gemini-3.5-flash-lite",
+    });
 
     const refused = await built.inject({ method: "GET", url: "/v1/keys" });
     const listed = await built.inject({ method: "GET", url: "/v1/keys", headers: { [SECRET_HEADER]: SECRET } });
 
     expect(refused.statusCode).toBe(401);
     expect(listed.statusCode).toBe(200);
-    expect(listed.json()).toEqual({ keys: ledger.list(), openRouter: balance });
+    expect(listed.json()).toEqual({
+      keys: ledger.list(),
+      openRouter: balance,
+      newsBackupModel: "google/gemini-3.5-flash-lite",
+    });
   });
 
   it("UC50 has no OpenRouter credit without an OpenRouter key, and no route without a ledger", async () => {
@@ -337,7 +350,7 @@ describe("GET /v1/keys and the key of each answer", () => {
       headers: { [SECRET_HEADER]: SECRET },
     });
 
-    expect(withLedger.json()).toEqual({ keys: [], openRouter: null });
+    expect(withLedger.json()).toEqual({ keys: [], openRouter: null, newsBackupModel: null });
     expect(without.statusCode).toBe(404);
   });
 

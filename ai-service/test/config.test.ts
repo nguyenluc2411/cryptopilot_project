@@ -25,6 +25,18 @@ describe("environment", () => {
     expect(env).toMatchObject({ LLM_CHAT_REQUESTS_PER_MINUTE: 10, LLM_CHAT_MAX_CONCURRENT: 2 });
     expect(2 * env.LLM_CHAT_TIMEOUT_MS + 1_000).toBeLessThanOrEqual(env.LLM_CHAT_BUDGET_MS);
     expect(env.LLM_CHAT_BUDGET_MS).toBe(60_000);
+    expect(env).toMatchObject({ OPENROUTER_NEWS_MODEL: "google/gemini-3.5-flash-lite", LLM_NEWS_BUDGET_MS: 125_000 });
+    expect(2 * env.LLM_TIMEOUT_MS + 1_000).toBeLessThan(env.LLM_NEWS_BUDGET_MS);
+  });
+
+  it("NSF11 reads the news backup's model and budget, and takes a blank model as the default", () => {
+    expect(
+      loadEnv({ ...VALID, OPENROUTER_NEWS_MODEL: "anthropic/claude-haiku-5.5", LLM_NEWS_BUDGET_MS: "90000" }),
+    ).toMatchObject({ OPENROUTER_NEWS_MODEL: "anthropic/claude-haiku-5.5", LLM_NEWS_BUDGET_MS: 90_000 });
+    expect(loadEnv({ ...VALID, OPENROUTER_NEWS_MODEL: " " }).OPENROUTER_NEWS_MODEL).toBe("google/gemini-3.5-flash-lite");
+    expect(() => loadEnv({ ...VALID, OPENROUTER_NEWS_MODEL: "anthropic/claude-opus-5.5" })).toThrow(
+      /OPENROUTER_NEWS_MODEL: only google\/gemini-3\.5-flash-lite and anthropic\/claude-haiku-5\.5 are allowed/,
+    );
   });
 
   it("NSF16 reads the assistant's own keys and limits, and takes a blank key list as none", () => {

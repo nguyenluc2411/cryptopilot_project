@@ -68,6 +68,18 @@ export const EnvSchema = z.object({
   ),
   /** True: OpenRouter answers and the free Gemini keys are the last resort. False: the free keys are asked first. */
   OPENROUTER_FIRST: z.preprocess(blankAsUnset, z.stringbool().default(true)),
+  /**
+   * The model the news summaries fall back to on OpenRouter when every free key fails and the administrator turned the
+   * backup on; Gemini by default, since the summary prompt and its answer shape were written for it.
+   */
+  OPENROUTER_NEWS_MODEL: z.preprocess(
+    blankAsUnset,
+    z
+      .enum(PAID_CHAT_MODELS, `only ${PAID_CHAT_MODELS.join(" and ")} are allowed`)
+      .default("google/gemini-3.5-flash-lite"),
+  ),
+  /** How long one summary may take here, backup included; the backend waits 130 s. */
+  LLM_NEWS_BUDGET_MS: z.coerce.number().int().positive().default(125_000),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

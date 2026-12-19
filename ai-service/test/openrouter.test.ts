@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { FallbackChatProvider } from "../src/llm/fallback.js";
-import { OpenRouterProvider } from "../src/llm/openrouter.js";
-import { LlmError, type ChatRequest } from "../src/llm/provider.js";
+import { jsonSchemaOf, OpenRouterProvider } from "../src/llm/openrouter.js";
+import { LlmError, type ChatRequest, type GenerateRequest } from "../src/llm/provider.js";
+import { NEWS_SUMMARY_RESPONSE_SCHEMA } from "../src/schemas/newsSummary.js";
 import { FakeProvider } from "./fakes.js";
 
 const CHAT: ChatRequest = {
@@ -149,6 +150,89 @@ describe("OpenRouterProvider", () => {
     await expect(provider.generateText(CHAT)).resolves.toEqual({ text: "ok", inputTokens: 0, outputTokens: 0 });
     expect(calls[0]?.url).toBe("https://proxy.example.com/v1/chat/completions");
     expect(() => new OpenRouterProvider({ apiKey: "k", models: [], timeoutMs: 1 })).toThrow(/at least one model/);
+  });
+});
+
+describe("OpenRouterProvider as the news summaries' backup", () => {
+  const SUMMARY: GenerateRequest = {
+    model: "haiku-test",
+    systemPrompt: "Summarize in Vietnamese.",
+    userPrompt: "TITLE: Bitcoin holds",
+    temperature: 0.2,
+    maxOutputTokens: 1_500,
+    responseSchema: NEWS_SUMMARY_RESPONSE_SCHEMA,
+  };
+
+  it("NSF11 asks for the summary's shape as a strict JSON schema, only from a host that keeps to it", async () => {
+    const answer = '{"title":"t","summary":"s","body":"b","sentiment":"NEUTRAL"}';
+    const { provider, calls } = openRouter(() =>
+      json({ ...ANSWERED, choices: [{ message: { content: answer } }], usage: { prompt_tokens: 900, completion_tokens: 400, cost: 0.0004 } }),
+    );
+
+    await expect(provider.generateJson(SUMMARY)).resolves.toEqual({
+      text: answer,
+      inputTokens: 900,
+      outputTokens: 400,
+      model: "google/gemini-test",
+      cost: 0.0004,
+    });
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      models: ["anthropic/haiku-test", "google/gemini-test"],
+      messages: [
+        { role: "system", content: SUMMARY.systemPrompt },
+        { role: "user", content: SUMMARY.userPrompt },
+      ],
+      temperature: 0.2,
+      max_tokens: 3_000,
+      reasoning: { effort: "low", exclude: true },
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: "answer",
+          strict: true,
+          schema: {
+            type: "object",
+            properties: {
+              title: { type: "string" },
+              summary: { type: "string" },
+              body: { type: "string" },
+              sentiment: { type: "string", enum: ["BULLISH", "NEUTRAL", "BEARISH"] },
+            },
+            required: ["title", "summary", "body", "sentiment"],
+            additionalProperties: false,
+          },
+        },
+      },
+      provider: { require_parameters: true },
+    });
+  });
+
+  it("NSF11 writes a list's items in the JSON schema dialect too", () => {
+    expect(
+      jsonSchemaOf({ type: "ARRAY", items: { type: "OBJECT", properties: { n: { type: "INTEGER" } }, propertyOrdering: ["n"] } }),
+    ).toEqual({
+      type: "array",
+      items: { type: "object", properties: { n: { type: "integer" } }, additionalProperties: false },
+    });
+  });
+
+  it("NSF11 stops once the caller's deadline passes", async () => {
+    const provider = new OpenRouterProvider({
+      apiKey: "or-secret",
+      models: ["google/gemini-test"],
+      timeoutMs: 1_000,
+      fetch: (async (_input: string | URL | Request, init?: RequestInit) => {
+        init?.signal?.throwIfAborted();
+        return json(ANSWERED);
+      }) as typeof fetch,
+    });
+    const deadline = new AbortController();
+    deadline.abort();
+
+    await expect(provider.generateJson({ ...SUMMARY, signal: deadline.signal })).rejects.toMatchObject({
+      kind: "TIMEOUT",
+      retryable: true,
+    });
   });
 });
 

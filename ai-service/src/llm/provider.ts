@@ -7,6 +7,8 @@ export interface GenerateRequest {
   maxOutputTokens: number;
   /** The shape the answer must have, in the provider's schema dialect (OpenAPI subset for Gemini). */
   responseSchema: Record<string, unknown>;
+  /** Aborted once the caller's deadline passes: the call in flight stops. Only the paid backup reads it. */
+  signal?: AbortSignal;
 }
 
 export interface GenerateResult {

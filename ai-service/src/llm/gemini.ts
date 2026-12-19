@@ -59,6 +59,15 @@ function errorName(error: LlmError): string {
 }
 
 /**
+ * Whether a failure says the keys could not answer rather than that the request is at fault: every key rate limited or
+ * refused, or Gemini down or too slow. Only then may the news summaries' paid backup be asked; a request Gemini refused
+ * or answered badly would fare no better there.
+ */
+export function keysCannotAnswer(error: LlmError): boolean {
+  return error.retryable || error instanceof KeyRefusedError;
+}
+
+/**
  * Google Gemini over its REST API (`models/{model}:generateContent`).
  *
  * The key travels in the `x-goog-api-key` header, never in the address, so it cannot end up in an access log or an

@@ -1,5 +1,8 @@
-/** What a key serves: the news summaries, the assistant's free Gemini keys, or the assistant's paid OpenRouter key. */
-export type KeyGroup = "news" | "chat" | "openrouter";
+/**
+ * What a key serves: the news summaries, the assistant's free Gemini keys, the assistant's paid OpenRouter key, or the
+ * same OpenRouter key as the news summaries' backup, counted apart since it spends the credit on other work.
+ */
+export type KeyGroup = "news" | "chat" | "openrouter" | "news_backup";
 
 /**
  * What the last call through a key showed. UNUSED: no call since the service started. OK: it answered. RATE_LIMITED:

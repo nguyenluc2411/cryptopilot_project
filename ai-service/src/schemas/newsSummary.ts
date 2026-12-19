@@ -23,6 +23,11 @@ export const NewsSummaryRequestSchema = z
       .strict(),
     /** Why the backend refused the previous answer for this article, so the retry can correct it. */
     feedback: z.string().min(1).max(1_000).optional(),
+    /**
+     * True when the administrator turned the paid backup on and today's allowance is not spent: the backup answers
+     * when every free key fails. Absent or false, only the free keys are asked.
+     */
+    backup: z.boolean().optional(),
   })
   .strict();
 
@@ -56,6 +61,7 @@ export const NEWS_SUMMARY_RESPONSE_SCHEMA: Record<string, unknown> = {
 };
 
 export interface NewsSummaryResponse extends NewsSummaryAnswer, Spent {
+  /** The model that answered: the one asked for, or the backup's. */
   model: string;
   inputTokens: number;
   outputTokens: number;

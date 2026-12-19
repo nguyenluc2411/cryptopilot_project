@@ -1,5 +1,11 @@
-import type { KeyLedger } from "./keys.js";
-import { LlmError, type ChatProvider, type ChatRequest, type GenerateResult } from "./provider.js";
+import type { KeyGroup, KeyLedger } from "./keys.js";
+import {
+  LlmError,
+  type ChatRequest,
+  type GenerateRequest,
+  type GenerateResult,
+  type LlmProvider,
+} from "./provider.js";
 
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 
@@ -20,6 +26,8 @@ export interface OpenRouterOptions {
   warn?: (message: string) => void;
   /** Where each call's outcome is kept, for the administration page. */
   ledger?: KeyLedger;
+  /** The group the key is kept under in the ledger: the assistant's by default, or the news summaries' backup. */
+  group?: KeyGroup;
 }
 
 /** A failure OpenRouter answered with a status, which the key ledger keeps. */
@@ -55,14 +63,14 @@ interface OpenRouterResponse {
 
 /**
  * OpenRouter over its OpenAI-style REST API (`/chat/completions`): the assistant's paid provider, with the
- * free Gemini keys behind it.
+ * free Gemini keys behind it, and the news summaries' backup when every free key fails and the administrator allows it.
  *
  * The request names its model without the maker ("claude-haiku-5.5"), as the AI configuration stores it (UC-50). It only
  * chooses which model of the list goes first; one that is not on the list is never asked for, and leaves the list in its
  * own order. There is no retry here, since OpenRouter already moves to the next host and the next model inside the
  * one call.
  */
-export class OpenRouterProvider implements ChatProvider {
+export class OpenRouterProvider implements LlmProvider {
   readonly name = "openrouter";
 
   private readonly url: string;
@@ -75,7 +83,7 @@ export class OpenRouterProvider implements ChatProvider {
     }
     this.url = `${(options.baseUrl ?? OPENROUTER_BASE_URL).replace(/\/+$/, "")}/chat/completions`;
     this.fetchFn = options.fetch ?? fetch;
-    this.keyId = options.ledger?.register("openrouter", options.apiKey);
+    this.keyId = options.ledger?.register(options.group ?? "openrouter", options.apiKey);
   }
 
   /** The request body. The lowest effort every model of the list accepts: reasoning counts in `max_tokens`. */
@@ -92,13 +100,44 @@ export class OpenRouterProvider implements ChatProvider {
     };
   }
 
+  /**
+   * The request body of a JSON answer: the shape goes as a strict JSON schema, and only a host that keeps to it may
+   * take the call, so the answer has the shape or the call fails.
+   */
+  jsonBody(request: GenerateRequest): Record<string, unknown> {
+    return {
+      models: this.modelsFor(request.model),
+      messages: [
+        { role: "system", content: request.systemPrompt },
+        { role: "user", content: request.userPrompt },
+      ],
+      temperature: request.temperature,
+      max_tokens: request.maxOutputTokens * OUTPUT_HEADROOM,
+      reasoning: { effort: "low", exclude: true },
+      response_format: {
+        type: "json_schema",
+        json_schema: { name: "answer", strict: true, schema: jsonSchemaOf(request.responseSchema) },
+      },
+      provider: { require_parameters: true },
+    };
+  }
+
   async generateText(request: ChatRequest): Promise<GenerateResult> {
+    return this.counted(this.chatBody(request), request.signal);
+  }
+
+  async generateJson(request: GenerateRequest): Promise<GenerateResult> {
+    return this.counted(this.jsonBody(request), request.signal);
+  }
+
+  /** One call, its outcome kept against the key when there is a ledger. */
+  private async counted(body: Record<string, unknown>, deadline: AbortSignal | undefined): Promise<GenerateResult> {
     const { ledger } = this.options;
     if (ledger === undefined || this.keyId === undefined) {
-      return this.send(request);
+      return this.send(body, deadline);
     }
     try {
-      const result = await this.send(request);
+      const result = await this.send(body, deadline);
       ledger.answered(this.keyId);
       return { ...result, keyId: this.keyId };
     } catch (error) {
@@ -118,16 +157,16 @@ export class OpenRouterProvider implements ChatProvider {
     }
   }
 
-  private async send(request: ChatRequest): Promise<GenerateResult> {
+  private async send(body: Record<string, unknown>, deadline: AbortSignal | undefined): Promise<GenerateResult> {
     const timeout = AbortSignal.timeout(this.options.timeoutMs);
-    const signal = request.signal === undefined ? timeout : AbortSignal.any([timeout, request.signal]);
+    const signal = deadline === undefined ? timeout : AbortSignal.any([timeout, deadline]);
     let response: Response;
     let payload: OpenRouterResponse | undefined;
     try {
       response = await this.fetchFn(this.url, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${this.options.apiKey}` },
-        body: JSON.stringify(this.chatBody(request)),
+        body: JSON.stringify(body),
         signal,
       });
       payload = await jsonOf(response);
@@ -189,6 +228,34 @@ export class OpenRouterProvider implements ChatProvider {
     }
     return new HttpFailure(status, "UNAVAILABLE", `OpenRouter failed (HTTP ${status})`);
   }
+}
+
+/**
+ * A shape written in Gemini's OpenAPI dialect as the JSON schema OpenRouter takes: lower-case types, no property order,
+ * and no property beyond those named, which strict mode requires.
+ */
+export function jsonSchemaOf(schema: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(schema)) {
+    if (name === "propertyOrdering") {
+      continue;
+    }
+    if (name === "type" && typeof value === "string") {
+      out[name] = value.toLowerCase();
+    } else if (name === "properties" && typeof value === "object" && value !== null) {
+      out[name] = Object.fromEntries(
+        Object.entries(value as Record<string, Record<string, unknown>>).map(([key, child]) => [key, jsonSchemaOf(child)]),
+      );
+    } else if (name === "items" && typeof value === "object" && value !== null) {
+      out[name] = jsonSchemaOf(value as Record<string, unknown>);
+    } else {
+      out[name] = value;
+    }
+  }
+  if (out.type === "object") {
+    out.additionalProperties = false;
+  }
+  return out;
 }
 
 /** The body as JSON, or undefined when it is not JSON; a connection lost while reading is still thrown. */
