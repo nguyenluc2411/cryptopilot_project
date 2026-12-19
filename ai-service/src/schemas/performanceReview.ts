@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Spent } from "../llm/provider.js";
 
 /**
  * The most figures one review is grounded in. The backend sends about fifty, and up to some 140 when every edge group
@@ -61,7 +62,7 @@ export interface ReviewText {
   actions: ReviewPoint[];
 }
 
-export interface PerformanceReviewResponse {
+export interface PerformanceReviewResponse extends Spent {
   vi: ReviewText;
   en: ReviewText;
   model: string;

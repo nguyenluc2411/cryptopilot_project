@@ -250,6 +250,7 @@ class OpenApiDocsTest {
             "/api/v1/ai/performance-review",
             "/api/v1/admin/ai-configurations",
             "/api/v1/admin/ai-configurations/{id}/activate",
+            "/api/v1/admin/ai-keys",
             "/api/v1/billing/packages",
             "/api/v1/billing/gateways",
             "/api/v1/billing/orders/quote",
@@ -268,7 +269,7 @@ class OpenApiDocsTest {
             "/api/v1/admin/packages/{packageId}/active",
             "/api/v1/admin/packages/tiers/{tier}/limits");
 
-    private static final int OPERATIONS = 295;
+    private static final int OPERATIONS = 296;
 
     @Autowired
     private MockMvc mvc;

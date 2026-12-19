@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { LlmError } from "../llm/provider.js";
+import { LlmError, spentOf } from "../llm/provider.js";
 import { unfence } from "../prompts/newsSummary.js";
 import { performanceReviewUserPrompt } from "../prompts/performanceReview.js";
 import {
@@ -60,6 +60,7 @@ export function registerPerformanceReview(app: FastifyInstance, deps: ChatRouteD
         model: result.model ?? input.model,
         inputTokens: result.inputTokens,
         outputTokens: result.outputTokens,
+        ...spentOf(result),
       };
       request.log.info(
         {
