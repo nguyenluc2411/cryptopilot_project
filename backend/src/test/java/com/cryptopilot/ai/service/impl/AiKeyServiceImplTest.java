@@ -159,7 +159,7 @@ class AiKeyServiceImplTest {
     @Test
     void UC50_withoutAnOpenRouterKey_thereIsNoOpenRouterPart() {
         when(store.usage(TODAY)).thenReturn(List.of());
-        when(client.keys()).thenReturn(new AiServiceKeys(List.of(key("news:ab12", "news", "OK")), null, null));
+        when(client.keys()).thenReturn(new AiServiceKeys(List.of(key("news:ab12", "news", "IN_USE")), null, null));
 
         AiKeyOverviewResponse overview = service.overview();
 
@@ -167,7 +167,7 @@ class AiKeyServiceImplTest {
         assertThat(overview.newsBackup().model()).isNull();
         assertThat(overview.newsBackup().key()).isNull();
         assertThat(overview.keys()).singleElement().satisfies(key -> {
-            assertThat(key.state()).isEqualTo(AiKeyState.OK);
+            assertThat(key.state()).isEqualTo(AiKeyState.IN_USE);
             assertThat(key.today()).isEqualTo(new AiUsageResponse(0, 0, 0, BigDecimal.ZERO));
         });
     }

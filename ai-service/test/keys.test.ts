@@ -4,7 +4,7 @@ import { buildApp, SECRET_HEADER } from "../src/app.js";
 import type { Env } from "../src/config/env.js";
 import { GEMINI_BASE_URL, GeminiProvider } from "../src/llm/gemini.js";
 import { createChatProvider, createNewsBackupProvider, createProvider } from "../src/llm/index.js";
-import { KeyLedger } from "../src/llm/keys.js";
+import { IN_USE_WINDOW_MS, KeyLedger } from "../src/llm/keys.js";
 import { OPENROUTER_BASE_URL, OpenRouterProvider } from "../src/llm/openrouter.js";
 import { OpenRouterAccount, type OpenRouterBalance } from "../src/llm/openrouterAccount.js";
 import type { ChatRequest, GenerateRequest } from "../src/llm/provider.js";
@@ -93,7 +93,8 @@ describe("KeyLedger", () => {
   });
 
   it("UC50 keeps the state of the last call: a limit or a refusal changes it, another failure is only noted", () => {
-    const ledger = new KeyLedger(() => T0);
+    let time = T0.getTime();
+    const ledger = new KeyLedger(() => new Date(time));
     const id = ledger.register("news", "key-ab12");
 
     ledger.failed(id, "TIMEOUT");
@@ -101,7 +102,11 @@ describe("KeyLedger", () => {
     ledger.failed(id, "429", "RATE_LIMITED");
     expect(ledger.list()[0]?.state).toBe("RATE_LIMITED");
     ledger.answered(id);
-    expect(ledger.list()[0]).toMatchObject({ state: "OK", lastUsedAt: T0.toISOString(), lastError: "429" });
+    expect(ledger.list()[0]).toMatchObject({ state: "IN_USE", lastUsedAt: T0.toISOString(), lastError: "429" });
+    time += IN_USE_WINDOW_MS - 1;
+    expect(ledger.list()[0]?.state).toBe("IN_USE");
+    time += 1;
+    expect(ledger.list()[0]?.state).toBe("OK");
     ledger.failed(id, "403", "REFUSED");
     expect(ledger.list()[0]?.state).toBe("REFUSED");
   });
@@ -129,7 +134,7 @@ describe("the providers report every call to the key ledger", () => {
     expect(result.keyId).toBe("news:BBBB");
     expect(ledger.list().map((key) => [key.id, key.state, key.lastError])).toEqual([
       ["news:AAAA", "RATE_LIMITED", "429"],
-      ["news:BBBB", "OK", null],
+      ["news:BBBB", "IN_USE", null],
     ]);
   });
 
@@ -165,7 +170,7 @@ describe("the providers report every call to the key ledger", () => {
     const result = await openRouter(fetch, ledger).generateText(CHAT);
 
     expect(result).toMatchObject({ keyId: "openrouter:ZZZZ", cost: 0.000123, inputTokens: 120 });
-    expect(ledger.list()[0]).toMatchObject({ id: "openrouter:ZZZZ", group: "openrouter", state: "OK" });
+    expect(ledger.list()[0]).toMatchObject({ id: "openrouter:ZZZZ", group: "openrouter", state: "IN_USE" });
   });
 
   it("UC50 OpenRouter leaves the cost out when the answer has none", async () => {

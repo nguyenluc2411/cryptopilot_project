@@ -5,11 +5,15 @@
 export type KeyGroup = "news" | "chat" | "openrouter" | "news_backup";
 
 /**
- * What the last call through a key showed. UNUSED: no call and no check since the service started. OK: it answered,
- * or a check showed the provider accepts it. RATE_LIMITED: the provider asked to wait (429), it works again later.
- * REFUSED: the provider refuses the key itself (deleted, blocked, out of credit), so an operator has to replace it.
+ * What the last call through a key showed. UNUSED: no call and no check since the service started. IN_USE: it answered
+ * a real call in the last {@link IN_USE_WINDOW_MS}, so it is the key doing the work. OK: it works, by an older answer or
+ * a check, but is standing by. RATE_LIMITED: the provider asked to wait (429), it works again later. REFUSED: the
+ * provider refuses the key itself (deleted, blocked, out of credit), so an operator has to replace it.
  */
-export type KeyState = "UNUSED" | "OK" | "RATE_LIMITED" | "REFUSED";
+export type KeyState = "UNUSED" | "IN_USE" | "OK" | "RATE_LIMITED" | "REFUSED";
+
+/** How recent an answer keeps a key IN_USE: the news summaries run every five minutes. */
+export const IN_USE_WINDOW_MS = 15 * 60_000;
 
 /** One key as the administrator may see it: never the key, only its last four characters. */
 export interface KeyStatus {
@@ -130,8 +134,19 @@ export class KeyLedger {
     }
   }
 
-  /** Every key, in the order they were added, as copies. */
+  /** Every key, in the order they were added, as copies; a working key that answered lately is IN_USE. */
   list(): KeyStatus[] {
-    return [...this.entries.values()].map((entry) => ({ ...entry.status }));
+    const now = this.now().getTime();
+    return [...this.entries.values()].map((entry) => {
+      const status = { ...entry.status };
+      if (
+        status.state === "OK" &&
+        status.lastUsedAt !== null &&
+        now - Date.parse(status.lastUsedAt) < IN_USE_WINDOW_MS
+      ) {
+        status.state = "IN_USE";
+      }
+      return status;
+    });
   }
 }
