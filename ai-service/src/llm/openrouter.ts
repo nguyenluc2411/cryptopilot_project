@@ -44,6 +44,8 @@ class HttpFailure extends LlmError {
 interface OpenRouterError {
   code?: number | string;
   message?: unknown;
+  /** Set when the provider behind OpenRouter failed: its own error, `raw`, under a generic message. */
+  metadata?: { provider_name?: unknown; raw?: unknown } | null;
 }
 
 /** Any field may be left out or sent as null. */
@@ -238,7 +240,7 @@ export class OpenRouterProvider implements LlmProvider {
   }
 
   private failure(status: number, error: OpenRouterError | null | undefined): LlmError {
-    const said = typeof error?.message === "string" ? error.message.slice(0, 300) : "no message";
+    const said = describe(error);
     if (status === 401 || status === 402 || status === 403) {
       // 403 is also what a question refused by a model's moderation answers with, so the reason is quoted.
       this.options.warn?.(`OpenRouter: check the key and its credit (HTTP ${status}): ${said}`);
@@ -297,4 +299,16 @@ async function jsonOf(response: Response): Promise<OpenRouterResponse | undefine
   } catch {
     return undefined;
   }
+}
+
+/** OpenRouter's message, with the provider's own error behind it when OpenRouter only says the provider failed. */
+function describe(error: OpenRouterError | null | undefined): string {
+  const message = typeof error?.message === "string" ? error.message : "no message";
+  const raw = error?.metadata?.raw;
+  if (raw === undefined || raw === null) {
+    return message.slice(0, 300);
+  }
+  const provider = typeof error?.metadata?.provider_name === "string" ? ` (${error.metadata.provider_name})` : "";
+  const detail = typeof raw === "string" ? raw : JSON.stringify(raw);
+  return `${message}${provider}: ${detail}`.slice(0, 500);
 }

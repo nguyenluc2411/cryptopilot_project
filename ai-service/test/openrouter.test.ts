@@ -119,6 +119,25 @@ describe("OpenRouterProvider", () => {
     await expect(provider.generateText(CHAT)).rejects.toMatchObject({ kind: "REJECTED" });
   });
 
+  it("NSF16 a provider failure quotes the provider's own error, text or not", async () => {
+    const raw = "Request contains an invalid argument.";
+    const said = (body: unknown) =>
+      openRouter(() => json({ error: body }, 400)).provider.generateText(CHAT).catch((error: Error) => error.message);
+
+    expect(await said({ code: 400, message: "Provider returned error", metadata: { provider_name: "Google", raw } })).toBe(
+      `OpenRouter refused the request (HTTP 400): Provider returned error (Google): ${raw}`,
+    );
+    expect(await said({ message: "Provider returned error", metadata: { raw: { error: { code: 400 } } } })).toBe(
+      'OpenRouter refused the request (HTTP 400): Provider returned error: {"error":{"code":400}}',
+    );
+    expect(await said({ message: "Provider returned error", metadata: { raw: null } })).toBe(
+      "OpenRouter refused the request (HTTP 400): Provider returned error",
+    );
+    expect(await said({ message: "x", metadata: { raw: "y".repeat(900) } })).toHaveLength(
+      "OpenRouter refused the request (HTTP 400): ".length + 500,
+    );
+  });
+
   it("NSF16 a failure without a readable reason still has a kind", async () => {
     await expect(openRouter(() => new Response("<html>", { status: 502 })).provider.generateText(CHAT)).rejects.toMatchObject({ kind: "UNAVAILABLE" });
     await expect(openRouter(() => json({ error: {} })).provider.generateText(CHAT)).rejects.toMatchObject({ kind: "UNAVAILABLE" });
