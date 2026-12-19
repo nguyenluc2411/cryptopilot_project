@@ -29,14 +29,16 @@ describe("environment", () => {
     expect(2 * env.LLM_TIMEOUT_MS + 1_000).toBeLessThan(env.LLM_NEWS_BUDGET_MS);
   });
 
-  it("NSF11 reads the news backup's model and budget, and takes a blank model as the default", () => {
+  it("NSF11 reads the news backup's model and budget, takes a blank model as the default, and allows Gemini only", () => {
     expect(
-      loadEnv({ ...VALID, OPENROUTER_NEWS_MODEL: "anthropic/claude-haiku-5.5", LLM_NEWS_BUDGET_MS: "90000" }),
-    ).toMatchObject({ OPENROUTER_NEWS_MODEL: "anthropic/claude-haiku-5.5", LLM_NEWS_BUDGET_MS: 90_000 });
+      loadEnv({ ...VALID, OPENROUTER_NEWS_MODEL: "google/gemini-3.5-flash-lite", LLM_NEWS_BUDGET_MS: "90000" }),
+    ).toMatchObject({ OPENROUTER_NEWS_MODEL: "google/gemini-3.5-flash-lite", LLM_NEWS_BUDGET_MS: 90_000 });
     expect(loadEnv({ ...VALID, OPENROUTER_NEWS_MODEL: " " }).OPENROUTER_NEWS_MODEL).toBe("google/gemini-3.5-flash-lite");
-    expect(() => loadEnv({ ...VALID, OPENROUTER_NEWS_MODEL: "anthropic/claude-opus-5.5" })).toThrow(
-      /OPENROUTER_NEWS_MODEL: only google\/gemini-3\.5-flash-lite and anthropic\/claude-haiku-5\.5 are allowed/,
-    );
+    for (const model of ["anthropic/claude-haiku-5.5", "anthropic/claude-opus-5.5"]) {
+      expect(() => loadEnv({ ...VALID, OPENROUTER_NEWS_MODEL: model })).toThrow(
+        /OPENROUTER_NEWS_MODEL: only google\/gemini-3\.5-flash-lite is allowed/,
+      );
+    }
   });
 
   it("NSF16 reads the assistant's own keys and limits, and takes a blank key list as none", () => {
