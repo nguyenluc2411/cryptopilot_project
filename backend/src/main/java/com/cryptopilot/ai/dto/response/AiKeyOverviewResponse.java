@@ -15,6 +15,11 @@ import java.util.List;
  *     the ones counted so far
  * @param openRouter the OpenRouter key, or {@code null} when there is none
  * @param keys the Gemini keys, the news keys first
+ * @param newsBackup the news summaries' paid backup: the switch, today's use and its key
  */
 public record AiKeyOverviewResponse(
-        Instant checkedAt, boolean serviceReachable, AiOpenRouterResponse openRouter, List<AiKeyResponse> keys) {}
+        Instant checkedAt,
+        boolean serviceReachable,
+        AiOpenRouterResponse openRouter,
+        List<AiKeyResponse> keys,
+        AiNewsBackupResponse newsBackup) {}

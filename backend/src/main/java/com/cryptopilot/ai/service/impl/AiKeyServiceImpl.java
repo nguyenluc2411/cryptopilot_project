@@ -7,6 +7,7 @@ import com.cryptopilot.ai.client.AiServiceKeys;
 import com.cryptopilot.ai.dto.response.AiKeyOverviewResponse;
 import com.cryptopilot.ai.dto.response.AiKeyResponse;
 import com.cryptopilot.ai.dto.response.AiModelUsageResponse;
+import com.cryptopilot.ai.dto.response.AiNewsBackupResponse;
 import com.cryptopilot.ai.dto.response.AiOpenRouterResponse;
 import com.cryptopilot.ai.dto.response.AiUsageResponse;
 import com.cryptopilot.ai.model.AiKeyUsageRow;
@@ -36,6 +37,7 @@ import org.springframework.stereotype.Service;
  * asked of the AI Service, which alone holds the keys (ADR-004), and what each key spent, counted here by
  * {@link AiKeyUsageRecorder}. A key is matched to its counts by the name the AI Service gives it, its group and last
  * four characters. When the AI Service does not answer, the keys counted so far are still shown, their state unknown.
+ * The news summaries' paid backup is shown apart, with the administrator's switch and today's use of its allowance.
  * No transaction: the counts are one query, and the AI Service is asked without holding a connection.
  *
  * <p>Rule: UC-50; ADR-004.
@@ -48,6 +50,7 @@ public class AiKeyServiceImpl implements AiKeyService {
 
     private final AiServiceClient client;
     private final AiKeyUsageStore store;
+    private final NewsBackupAllowance backup;
     private final Clock clock;
 
     @Override
@@ -61,23 +64,28 @@ public class AiKeyServiceImpl implements AiKeyService {
 
         List<AiKeyResponse> gemini = new ArrayList<>();
         AiKeyResponse openRouterKey = null;
+        AiKeyResponse backupKey = null;
         for (AiServiceKeys.Key key : keys) {
             AiKeyGroup group = groupOf(key.group());
             if (group == null) {
                 continue;
             }
             AiKeyResponse response = response(key, group, rows, live.isPresent());
-            if (group == AiKeyGroup.OPENROUTER) {
-                if (openRouterKey == null) {
-                    openRouterKey = response;
-                }
-            } else {
-                gemini.add(response);
+            switch (group) {
+                case OPENROUTER -> openRouterKey = openRouterKey == null ? response : openRouterKey;
+                case NEWS_BACKUP -> backupKey = backupKey == null ? response : backupKey;
+                default -> gemini.add(response);
             }
         }
         gemini.sort(Comparator.comparing(AiKeyResponse::group));
         AiOpenRouterResponse openRouter = openRouterKey == null ? null : openRouter(openRouterKey, balance, rows);
-        return new AiKeyOverviewResponse(now, live.isPresent(), openRouter, gemini);
+        AiNewsBackupResponse newsBackup = new AiNewsBackupResponse(
+                backup.enabled(),
+                backup.dailyLimit(),
+                backup.usedToday(),
+                live.map(AiServiceKeys::newsBackupModel).orElse(null),
+                backupKey);
+        return new AiKeyOverviewResponse(now, live.isPresent(), openRouter, gemini, newsBackup);
     }
 
     /** The AI Service's keys, or empty when it cannot be asked; the page then shows what was counted. */

@@ -1,12 +1,15 @@
 package com.cryptopilot.ai.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.cryptopilot.ai.calculator.QuotaDay;
 import com.cryptopilot.ai.client.AiCallUsage;
 import com.cryptopilot.ai.client.AiUsageListener;
+import com.cryptopilot.ai.service.impl.NewsBackupAllowance;
 import com.cryptopilot.auth.config.JwtConfig;
 import com.cryptopilot.support.TestcontainersConfig;
 import com.cryptopilot.user.model.enums.UserRole;
@@ -25,6 +28,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
@@ -60,6 +64,9 @@ class AdminAiKeyApiTest {
     @Autowired
     private AiUsageListener usage;
 
+    @Autowired
+    private NewsBackupAllowance backup;
+
     private final List<UUID> accounts = new ArrayList<>();
     private UUID admin;
     private UUID trader;
@@ -72,8 +79,15 @@ class AdminAiKeyApiTest {
     }
 
     @AfterEach
-    void tearDown() {
+    void tearDown() throws Exception {
         sql.sql("delete from ai_key_usage").update();
+        // Through the API, so the reader's cache is evicted as well; then the rows are as the seed wrote them.
+        setting("AI_NEWS_BACKUP_ENABLED", "false");
+        setting("AI_NEWS_BACKUP_DAILY_LIMIT", "100");
+        sql.sql("""
+                        update system_setting set updated_by = null, updated_at = timestamptz '2026-01-01 00:00:00+00'
+                         where updated_by = ?""").param(admin).update();
+        sql.sql("delete from audit_log where user_id = ?").param(admin).update();
         for (UUID account : accounts) {
             sql.sql("delete from user_account where user_id = ?").param(account).update();
         }
@@ -130,6 +144,54 @@ class AdminAiKeyApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.keys.length()").value(0))
                 .andExpect(jsonPath("$.openRouter").doesNotExist());
+    }
+
+    @Test
+    void UC50_theNewsBackupIsOff_untilTheAdministratorTurnsItOn_andThenAnswersUntilTodaysLimit() throws Exception {
+        as(admin)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.newsBackup.enabled").value(false))
+                .andExpect(jsonPath("$.newsBackup.dailyLimit").value(100))
+                .andExpect(jsonPath("$.newsBackup.usedToday").value(0))
+                .andExpect(jsonPath("$.newsBackup.model").doesNotExist())
+                .andExpect(jsonPath("$.newsBackup.key").doesNotExist());
+        assertThat(backup.allowsAnother()).isFalse();
+
+        setting("AI_NEWS_BACKUP_ENABLED", "true");
+        setting("AI_NEWS_BACKUP_DAILY_LIMIT", "2");
+        LocalDate today = LocalDate.ofInstant(Instant.now(), QuotaDay.ZONE);
+        sql.sql("""
+                        insert into ai_key_usage (key_id, model_name, usage_date, calls, input_tokens, output_tokens,
+                                                  cost_amount, updated_at)
+                        values ('news_backup:ZZZZ', 'google/gemini-3.5-flash-lite', ?, 40, 1000, 100, 0.01, now())""").param(today.minusDays(1)).update();
+        assertThat(backup.allowsAnother()).isTrue();
+        usage.answered(new AiCallUsage(
+                "news_backup:ZZZZ", "google/gemini-3.5-flash-lite", 900, 400, new BigDecimal("0.0004")));
+
+        assertThat(backup.allowsAnother()).isTrue();
+        as(admin)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.newsBackup.enabled").value(true))
+                .andExpect(jsonPath("$.newsBackup.dailyLimit").value(2))
+                .andExpect(jsonPath("$.newsBackup.usedToday").value(1))
+                .andExpect(jsonPath("$.newsBackup.key.id").value("news_backup:ZZZZ"))
+                .andExpect(jsonPath("$.newsBackup.key.group").value("NEWS_BACKUP"))
+                .andExpect(jsonPath("$.newsBackup.key.total.calls").value(41))
+                .andExpect(jsonPath("$.keys.length()").value(0))
+                .andExpect(jsonPath("$.openRouter").doesNotExist());
+
+        usage.answered(new AiCallUsage(
+                "news_backup:ZZZZ", "google/gemini-3.5-flash-lite", 900, 400, new BigDecimal("0.0004")));
+        assertThat(backup.allowsAnother()).isFalse();
+    }
+
+    /** Changes a system setting as the administrator does, through the settings API (UC-51). */
+    private void setting(String key, String value) throws Exception {
+        mvc.perform(put("/api/v1/admin/settings/" + key)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(admin))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"value\":\"" + value + "\"}"))
+                .andExpect(status().isOk());
     }
 
     private ResultActions as(UUID user) throws Exception {

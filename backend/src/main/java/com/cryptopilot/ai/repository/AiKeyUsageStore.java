@@ -2,6 +2,7 @@ package com.cryptopilot.ai.repository;
 
 import com.cryptopilot.ai.model.AiKeyUsageRow;
 import com.cryptopilot.ai.model.AiUsageFigures;
+import com.cryptopilot.ai.model.enums.AiKeyGroup;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -67,6 +68,22 @@ public class AiKeyUsageStore {
                 .param("cost", cost)
                 .param("now", Timestamp.from(now))
                 .update();
+    }
+
+    /**
+     * The answers every key of a group gave on {@code day}, all models together: what the news backup spent of its
+     * daily allowance. Matched on the name's start, so a key replaced by a new one still counts.
+     */
+    public long calls(AiKeyGroup group, LocalDate day) {
+        return sql.sql("""
+                        select coalesce(sum(calls), 0)
+                          from ai_key_usage
+                         where usage_date = :day
+                           and starts_with(key_id, :prefix)""")
+                .param("day", day)
+                .param("prefix", group.keyPrefix())
+                .query(Long.class)
+                .single();
     }
 
     /** What every key spent through every model: on {@code today}, and on every day together. */

@@ -77,8 +77,16 @@ public class AiServiceClient implements AutoCloseable {
                 .build();
     }
 
-    /** {@code POST /v1/news/summary}. */
+    /** {@code POST /v1/news/summary} with the free keys only. */
     public NewsSummaryResult summarizeNews(NewsSummaryRequest request) {
+        return summarizeNews(request, false);
+    }
+
+    /**
+     * {@code POST /v1/news/summary}; with {@code backup} the AI Service may ask the paid backup when every free key
+     * fails (UC-50), which the caller has checked the administrator allows.
+     */
+    public NewsSummaryResult summarizeNews(NewsSummaryRequest request, boolean backup) {
         requireConfigured();
         Map<String, Object> article = new LinkedHashMap<>();
         article.put("title", request.title());
@@ -94,6 +102,9 @@ public class AiServiceClient implements AutoCloseable {
         body.put("article", article);
         if (request.feedback() != null) {
             body.put("feedback", request.feedback());
+        }
+        if (backup) {
+            body.put("backup", true);
         }
         JsonNode answer = post("/v1/news/summary", body, properties.requestTimeout(), Map.of());
         report(answer, request.model());
@@ -198,7 +209,8 @@ public class AiServiceClient implements AutoCloseable {
                         decimal(balance.path("keyUsageMonthly")),
                         instant(balance.path("keyExpiresAt")))
                 : null;
-        return new AiServiceKeys(keys, openRouter);
+        return new AiServiceKeys(
+                keys, openRouter, blankToNull(answer.path("newsBackupModel").asString(null)));
     }
 
     /**

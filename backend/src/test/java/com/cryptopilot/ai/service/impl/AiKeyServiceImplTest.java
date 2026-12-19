@@ -38,7 +38,9 @@ class AiKeyServiceImplTest {
 
     private final AiServiceClient client = mock(AiServiceClient.class);
     private final AiKeyUsageStore store = mock(AiKeyUsageStore.class);
-    private final AiKeyServiceImpl service = new AiKeyServiceImpl(client, store, Clock.fixed(NOW, ZoneOffset.UTC));
+    private final NewsBackupAllowance backup = mock(NewsBackupAllowance.class);
+    private final AiKeyServiceImpl service =
+            new AiKeyServiceImpl(client, store, backup, Clock.fixed(NOW, ZoneOffset.UTC));
 
     private static AiUsageFigures figures(long calls, long input, long output, String cost) {
         return new AiUsageFigures(calls, input, output, new BigDecimal(cost));
@@ -103,7 +105,8 @@ class AiKeyServiceImplTest {
                                 key("news:ef56", "news", "SOMETHING_NEW"),
                                 key("openrouter:ZZZZ", "openrouter", "OK"),
                                 key("image:0000", "image", "OK")),
-                        BALANCE));
+                        BALANCE,
+                        "google/gemini-3.5-flash-lite"));
 
         AiKeyOverviewResponse overview = service.overview();
 
@@ -129,7 +132,8 @@ class AiKeyServiceImplTest {
         when(client.keys())
                 .thenReturn(new AiServiceKeys(
                         List.of(key("openrouter:ZZZZ", "openrouter", "OK"), key("openrouter:YYYY", "openrouter", "OK")),
-                        BALANCE));
+                        BALANCE,
+                        "google/gemini-3.5-flash-lite"));
 
         var openRouter = service.overview().openRouter();
 
@@ -155,11 +159,13 @@ class AiKeyServiceImplTest {
     @Test
     void UC50_withoutAnOpenRouterKey_thereIsNoOpenRouterPart() {
         when(store.usage(TODAY)).thenReturn(List.of());
-        when(client.keys()).thenReturn(new AiServiceKeys(List.of(key("news:ab12", "news", "OK")), null));
+        when(client.keys()).thenReturn(new AiServiceKeys(List.of(key("news:ab12", "news", "OK")), null, null));
 
         AiKeyOverviewResponse overview = service.overview();
 
         assertThat(overview.openRouter()).isNull();
+        assertThat(overview.newsBackup().model()).isNull();
+        assertThat(overview.newsBackup().key()).isNull();
         assertThat(overview.keys()).singleElement().satisfies(key -> {
             assertThat(key.state()).isEqualTo(AiKeyState.OK);
             assertThat(key.today()).isEqualTo(new AiUsageResponse(0, 0, 0, BigDecimal.ZERO));
@@ -183,6 +189,61 @@ class AiKeyServiceImplTest {
         assertThat(overview.openRouter().key().id()).isEqualTo("openrouter:ZZZZ");
         assertThat(overview.openRouter().totalCredits()).isNull();
         assertThat(overview.openRouter().models()).hasSize(2);
+    }
+
+    @Test
+    void UC50_theNewsBackup_isShownApart_withTheSwitch_todaysUseAgainstTheLimit_itsModelAndItsKey() {
+        when(store.usage(TODAY))
+                .thenReturn(List.of(
+                        new AiKeyUsageRow(
+                                "news_backup:ZZZZ",
+                                "google/gemini-3.5-flash-lite",
+                                figures(7, 63_000, 28_000, "0.02"),
+                                figures(9, 80_000, 35_000, "0.03")),
+                        ROWS.get(4)));
+        when(client.keys())
+                .thenReturn(new AiServiceKeys(
+                        List.of(
+                                key("openrouter:ZZZZ", "openrouter", "OK"),
+                                key("news_backup:ZZZZ", "news_backup", "OK"),
+                                key("news_backup:YYYY", "news_backup", "OK")),
+                        BALANCE,
+                        "google/gemini-3.5-flash-lite"));
+        when(backup.enabled()).thenReturn(true);
+        when(backup.dailyLimit()).thenReturn(100);
+        when(backup.usedToday()).thenReturn(7L);
+
+        AiKeyOverviewResponse overview = service.overview();
+
+        assertThat(overview.newsBackup().enabled()).isTrue();
+        assertThat(overview.newsBackup().dailyLimit()).isEqualTo(100);
+        assertThat(overview.newsBackup().usedToday()).isEqualTo(7);
+        assertThat(overview.newsBackup().model()).isEqualTo("google/gemini-3.5-flash-lite");
+        assertThat(overview.newsBackup().key().id()).isEqualTo("news_backup:ZZZZ");
+        assertThat(overview.newsBackup().key().group()).isEqualTo(AiKeyGroup.NEWS_BACKUP);
+        assertThat(overview.newsBackup().key().today())
+                .isEqualTo(new AiUsageResponse(7, 63_000, 28_000, new BigDecimal("0.02")));
+        assertThat(overview.keys()).isEmpty();
+        assertThat(overview.openRouter().models())
+                .extracting(AiModelUsageResponse::model)
+                .containsExactly("anthropic/claude-haiku-5.5");
+    }
+
+    @Test
+    void UC50_whenTheAiServiceCannotBeAsked_theNewsBackupKeepsItsCountedKey_butNoModel() {
+        when(store.usage(TODAY))
+                .thenReturn(List.of(new AiKeyUsageRow(
+                        "news_backup:ZZZZ",
+                        "google/gemini-3.5-flash-lite",
+                        AiUsageFigures.NONE,
+                        figures(2, 1, 1, "0"))));
+        when(client.keys()).thenThrow(new AiServiceException(AiServiceException.UNREACHABLE, true, "down"));
+
+        AiKeyOverviewResponse overview = service.overview();
+
+        assertThat(overview.newsBackup().model()).isNull();
+        assertThat(overview.newsBackup().key().state()).isEqualTo(AiKeyState.UNKNOWN);
+        assertThat(overview.newsBackup().key().total().calls()).isEqualTo(2);
     }
 
     @Test

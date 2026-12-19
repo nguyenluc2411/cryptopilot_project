@@ -43,6 +43,7 @@ class AiServiceClientKeysTest {
     private final AtomicReference<Integer> status = new AtomicReference<>(200);
     private final AtomicReference<String> methodSeen = new AtomicReference<>();
     private final AtomicReference<String> secretSeen = new AtomicReference<>();
+    private final AtomicReference<String> bodySeen = new AtomicReference<>();
     private final List<AiCallUsage> reported = new CopyOnWriteArrayList<>();
     private HttpServer server;
 
@@ -53,7 +54,7 @@ class AiServiceClientKeysTest {
             methodSeen.set(
                     exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath());
             secretSeen.set(exchange.getRequestHeaders().getFirst(AiServiceClient.SECRET_HEADER));
-            exchange.getRequestBody().readAllBytes();
+            bodySeen.set(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
             send(exchange, status.get(), answer.get());
         });
         server.start();
@@ -101,6 +102,31 @@ class AiServiceClientKeysTest {
     }
 
     @Test
+    void UC50_aNewsSummary_mayLetTheBackupAnswer_onlyWhenAsked_andTheBackupsModelIsCounted() throws Exception {
+        NewsSummaryRequest request = new NewsSummaryRequest("gemini-lite", "p", 0.2, 256, "t", null, "x", null);
+        answer.set("""
+                {"title":"t","summary":"s","sentiment":"NEUTRAL","model":"google/gemini-3.5-flash-lite",
+                 "inputTokens":900,"outputTokens":400,"keyId":"news_backup:ZZZZ","cost":0.0004}""");
+        AiServiceClient client = client(reported::add);
+
+        client.summarizeNews(request);
+        assertThat(json.readTree(bodySeen.get()).has("backup")).isFalse();
+        client.summarizeNews(request, false);
+        assertThat(json.readTree(bodySeen.get()).has("backup")).isFalse();
+        var result = client.summarizeNews(request, true);
+
+        assertThat(json.readTree(bodySeen.get()).path("backup").asBoolean(false))
+                .isTrue();
+        assertThat(result.model()).isEqualTo("google/gemini-3.5-flash-lite");
+        assertThat(reported).hasSize(3).allSatisfy(usage -> {
+            assertThat(usage.keyId()).isEqualTo("news_backup:ZZZZ");
+            assertThat(usage.model()).isEqualTo("google/gemini-3.5-flash-lite");
+            assertThat(usage.outputTokens()).isEqualTo(400);
+            assertThat(usage.cost()).isEqualByComparingTo("0.0004");
+        });
+    }
+
+    @Test
     void UC50_anAnswerOfAnOlderAiServiceWithoutAKey_isNotCounted() {
         answer.set("{\"text\":\"Quá mua.\",\"model\":\"m\",\"inputTokens\":1,\"outputTokens\":2,\"keyId\":\" \"}");
 
@@ -132,7 +158,8 @@ class AiServiceClientKeysTest {
                    "lastUsedAt":null,"lastErrorAt":null,"lastError":null}],
                  "openRouter":{"totalCredits":10,"totalUsage":3.42,"keyLimit":5,"keyLimitRemaining":1.58,
                    "keyLimitReset":null,"keyUsage":3.42,"keyUsageDaily":0.21,"keyUsageMonthly":3.42,
-                   "keyExpiresAt":"2027-01-13T00:00:00Z"}}""");
+                   "keyExpiresAt":"2027-01-13T00:00:00Z"},
+                 "newsBackupModel":"google/gemini-3.5-flash-lite"}""");
 
         AiServiceKeys keys = client(AiUsageListener.NONE).keys();
 
@@ -160,6 +187,7 @@ class AiServiceClientKeysTest {
                         new BigDecimal("0.21"),
                         new BigDecimal("3.42"),
                         Instant.parse("2027-01-13T00:00:00Z")));
+        assertThat(keys.newsBackupModel()).isEqualTo("google/gemini-3.5-flash-lite");
     }
 
     @Test
@@ -170,6 +198,7 @@ class AiServiceClientKeysTest {
 
         assertThat(keys.keys()).containsExactly(new AiServiceKeys.Key("news:ab12", "", "", "UNUSED", null, null, null));
         assertThat(keys.openRouter()).isNull();
+        assertThat(keys.newsBackupModel()).isNull();
     }
 
     @Test

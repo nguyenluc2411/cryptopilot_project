@@ -78,10 +78,10 @@ class SeedDataTest {
      * seeds the five packages; V39 the Academy's 8 topics, 21 lessons and 64 glossary terms (T-114); V62 the first active
      * AI Assistant configuration (T-073), V66 and V70 a newer version each (D-146, T-074); V67 the switches of the two
      * payment gateways (D-147); V83 the two thresholds of the performance insights (D-169); V85 the after-loss window
-     * (D-172).
+     * (D-172); V88 the switch and the daily limit of the news summaries' paid backup (UC-50).
      */
     private static final Map<String, Integer> SEEDED_ROW_COUNTS = Map.of(
-            "system_setting", 25,
+            "system_setting", 27,
             "trading_strategy", 3,
             "user_account", 1,
             "user_profile", 1,
@@ -131,7 +131,7 @@ class SeedDataTest {
 
     @ParameterizedTest(name = "{0} holds {1} seeded rows")
     @CsvSource({
-        "system_setting, 25",
+        "system_setting, 27",
         "trading_strategy, 3",
         "user_account, 1",
         "user_profile, 1",
@@ -471,7 +471,7 @@ class SeedDataTest {
                 .query()
                 .listOfRows();
 
-        assertThat(settings).hasSize(25).allSatisfy(setting -> {
+        assertThat(settings).hasSize(27).allSatisfy(setting -> {
             String key = (String) setting.get("setting_key");
             String value = (String) setting.get("setting_value");
             switch ((String) setting.get("value_type")) {
