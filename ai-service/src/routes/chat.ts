@@ -1,6 +1,6 @@
 import type Bottleneck from "bottleneck";
 import type { FastifyInstance } from "fastify";
-import { LlmError, type ChatProvider } from "../llm/provider.js";
+import { LlmError, spentOf, type ChatProvider } from "../llm/provider.js";
 import { chatTurns } from "../prompts/chat.js";
 import { ChatRequestSchema, type ChatResponse } from "../schemas/chat.js";
 import { failure, invalid } from "./failures.js";
@@ -69,6 +69,7 @@ export function registerChat(app: FastifyInstance, deps: ChatRouteDeps): void {
         model: result.model ?? input.model,
         inputTokens: result.inputTokens,
         outputTokens: result.outputTokens,
+        ...spentOf(result),
       };
       // "google/..." and "anthropic/..." were paid on OpenRouter; a name without a maker came from the free Gemini keys.
       request.log.info(

@@ -21,6 +21,13 @@ const blankAsUnset = (value: unknown): unknown =>
 export const PAID_CHAT_MODELS = ["google/gemini-3.5-flash-lite", "anthropic/claude-haiku-5.5"] as const;
 
 /**
+ * The models the news backup may use on OpenRouter: Gemini only. Tried on 2026-12-19 with the summary prompt and its
+ * strict answer schema, Gemini kept the shape every time, while no OpenRouter host of Claude Haiku took the request
+ * (HTTP 404), so a Claude backup would never summarize anything.
+ */
+export const NEWS_BACKUP_MODELS = ["google/gemini-3.5-flash-lite"] as const;
+
+/**
  * The environment the service runs in. Only this service reads the LLM key (ADR-004): the backend never holds it.
  * The model, the prompt and the generation settings are not here; the backend sends them with every request, so
  * changing them needs no deployment of this service (TECHNICAL_DESIGN 7.14).
@@ -68,6 +75,13 @@ export const EnvSchema = z.object({
   ),
   /** True: OpenRouter answers and the free Gemini keys are the last resort. False: the free keys are asked first. */
   OPENROUTER_FIRST: z.preprocess(blankAsUnset, z.stringbool().default(true)),
+  /** The model the news summaries fall back to on OpenRouter when every free key fails and the backup is on. */
+  OPENROUTER_NEWS_MODEL: z.preprocess(
+    blankAsUnset,
+    z.enum(NEWS_BACKUP_MODELS, `only ${NEWS_BACKUP_MODELS.join(" and ")} is allowed`).default(NEWS_BACKUP_MODELS[0]),
+  ),
+  /** How long one summary may take here, backup included; the backend waits 130 s. */
+  LLM_NEWS_BUDGET_MS: z.coerce.number().int().positive().default(125_000),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

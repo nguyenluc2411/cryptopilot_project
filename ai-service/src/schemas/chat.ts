@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Spent } from "../llm/provider.js";
 
 /** TECHNICAL_DESIGN 7.14: the backend sends at most the ten most recent turns of the conversation. */
 export const MAX_HISTORY_TURNS = 10;
@@ -43,7 +44,7 @@ export const ChatRequestSchema = z
 export type ChatRequestBody = z.infer<typeof ChatRequestSchema>;
 
 /** The answer as the model wrote it; the backend stores it and adds the disclaimer when it is missing (7.14 step 5). */
-export interface ChatResponse {
+export interface ChatResponse extends Spent {
   text: string;
   model: string;
   inputTokens: number;

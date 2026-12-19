@@ -1,5 +1,6 @@
 package com.cryptopilot.journal.model;
 
+import com.cryptopilot.journal.model.enums.PerformanceLeak;
 import com.cryptopilot.journal.model.enums.PerformanceLessonCode;
 import com.cryptopilot.journal.model.enums.PerformanceMarket;
 import com.cryptopilot.journal.model.enums.PerformanceSource;
@@ -23,6 +24,8 @@ import java.util.UUID;
  * @param result the result, which only a CLOSED trade has, or {@code null}
  * @param lesson only the trades this lesson of the performance insights counts, or {@code null}; with it the period
  *     reads the exit time and the source defaults to SIMULATED, as on the performance page (D-172)
+ * @param leak only the trades this leak of the performance insights counts, or {@code null}; read as {@code lesson}
+ *     is, and never with it (D-169 (2))
  * @param page the page, from 1, or {@code null} for 1
  * @param pageSize 1 to 100, or {@code null} for 20
  */
@@ -36,5 +39,6 @@ public record JournalListQuery(
         UUID strategyId,
         TradeResult result,
         PerformanceLessonCode lesson,
+        PerformanceLeak leak,
         Integer page,
         Integer pageSize) {}

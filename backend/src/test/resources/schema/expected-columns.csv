@@ -61,6 +61,14 @@ ai_conversation,topic,character varying,,,NO
 ai_conversation,updated_at,timestamp with time zone,,,NO
 ai_conversation,user_id,uuid,,,NO
 ai_conversation,version,bigint,64,0,NO
+ai_key_usage,calls,integer,32,0,NO
+ai_key_usage,cost_amount,numeric,28,8,NO
+ai_key_usage,input_tokens,bigint,64,0,NO
+ai_key_usage,key_id,character varying,,,NO
+ai_key_usage,model_name,character varying,,,NO
+ai_key_usage,output_tokens,bigint,64,0,NO
+ai_key_usage,updated_at,timestamp with time zone,,,NO
+ai_key_usage,usage_date,date,,,NO
 ai_message,content,text,,,NO
 ai_message,context_snapshot,jsonb,,,YES
 ai_message,conversation_id,uuid,,,NO
