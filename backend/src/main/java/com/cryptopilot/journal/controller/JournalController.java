@@ -8,6 +8,7 @@ import com.cryptopilot.journal.dto.response.ChartImageUploadResponse;
 import com.cryptopilot.journal.dto.response.JournalEntryDetailResponse;
 import com.cryptopilot.journal.dto.response.JournalEntryResponse;
 import com.cryptopilot.journal.model.JournalListQuery;
+import com.cryptopilot.journal.model.enums.PerformanceLeak;
 import com.cryptopilot.journal.model.enums.PerformanceLessonCode;
 import com.cryptopilot.journal.model.enums.PerformanceMarket;
 import com.cryptopilot.journal.model.enums.PerformanceSource;
@@ -100,12 +101,17 @@ public class JournalController {
                                     + " SIMULATED, as on the performance page")
                     @RequestParam(required = false)
                     PerformanceLessonCode lesson,
+            @Parameter(
+                            description = "Only the closed trades a leak of the performance insights counts"
+                                    + " (D-169 (2)), read as lesson is; not with lesson")
+                    @RequestParam(required = false)
+                    PerformanceLeak leak,
             @Parameter(description = "Page from 1; default 1") @RequestParam(required = false) Integer page,
             @Parameter(description = "1 to 100; default 20") @RequestParam(required = false) Integer pageSize) {
         return journal.list(
                 UUID.fromString(caller.getSubject()),
                 new JournalListQuery(
-                        status, pairId, market, from, to, source, strategyId, result, lesson, page, pageSize));
+                        status, pairId, market, from, to, source, strategyId, result, lesson, leak, page, pageSize));
     }
 
     @Operation(summary = "One of the caller's trades with its review (SCR-21)")
