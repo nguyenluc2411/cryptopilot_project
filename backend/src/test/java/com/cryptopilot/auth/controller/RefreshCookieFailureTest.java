@@ -50,7 +50,8 @@ class RefreshCookieFailureTest {
     /** One passing server error must not sign anybody out: the token in the cookie still works. */
     @Test
     void D174_aRefreshThatFails_leavesTheCookieAlone() throws Exception {
-        when(authService.refresh("a-live-token")).thenThrow(new DataAccessResourceFailureException("database down"));
+        when(authService.refreshFromCookie("a-live-token"))
+                .thenThrow(new DataAccessResourceFailureException("database down"));
 
         assertThat(setCookieOf("/api/v1/auth/refresh", 500)).isNull();
     }
@@ -58,7 +59,7 @@ class RefreshCookieFailureTest {
     /** MSG44: the value no longer works, so the browser is told to forget it. */
     @Test
     void D174_aRefreshThatIsRefused_clearsTheCookie() throws Exception {
-        when(authService.refresh("a-live-token"))
+        when(authService.refreshFromCookie("a-live-token"))
                 .thenThrow(new BusinessException(ErrorCode.SESSION_EXPIRED, "The session is over."));
 
         assertThat(setCookieOf("/api/v1/auth/refresh", 401))

@@ -11,6 +11,7 @@ import com.cryptopilot.support.MutableTestClock;
 import com.cryptopilot.support.TestcontainersConfig;
 import jakarta.servlet.http.Cookie;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -528,8 +529,8 @@ class AuthControllerTest {
     }
 
     /**
-     * TECHNICAL_DESIGN 7.15 holds for the cookie too: a retired cookie value presented again is a reuse, answered
-     * MSG44, the session it came from ends, and the cookie is cleared.
+     * TECHNICAL_DESIGN 7.15 holds for the cookie too, from ten seconds after the rotation: a retired cookie value
+     * presented again is a reuse, answered MSG44, the session it came from ends, and the cookie is cleared.
      */
     @Test
     void D174_aRetiredCookie_answersMsg44_endsTheSession_andClearsIt() throws Exception {
@@ -540,6 +541,7 @@ class AuthControllerTest {
                         .cookie(new Cookie(RefreshTokenCookie.NAME, first)))
                 .andExpect(status().isOk())
                 .andReturn());
+        clock.advance(Duration.ofSeconds(10));
 
         MvcResult replay = mvc.perform(post(REFRESH)
                         .header(RefreshTokenCookie.TRANSPORT_HEADER, RefreshTokenCookie.COOKIE)
@@ -553,6 +555,29 @@ class AuthControllerTest {
                         .header(RefreshTokenCookie.TRANSPORT_HEADER, RefreshTokenCookie.COOKIE)
                         .cookie(new Cookie(RefreshTokenCookie.NAME, second)))
                 .andExpect(status().isUnauthorized());
+    }
+
+    /** A page reloaded before the rotated cookie arrived presents the old one again, and stays signed in. */
+    @Test
+    void D174_aCookieRetiredAMomentAgo_isExchangedAgain() throws Exception {
+        registerAndVerify("cookie-reloaded");
+        String first = cookieSignIn("cookie-reloaded", true);
+        mvc.perform(post(REFRESH)
+                        .header(RefreshTokenCookie.TRANSPORT_HEADER, RefreshTokenCookie.COOKIE)
+                        .cookie(new Cookie(RefreshTokenCookie.NAME, first)))
+                .andExpect(status().isOk());
+
+        MvcResult reloaded = mvc.perform(post(REFRESH)
+                        .header(RefreshTokenCookie.TRANSPORT_HEADER, RefreshTokenCookie.COOKIE)
+                        .cookie(new Cookie(RefreshTokenCookie.NAME, first)))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        assertThat(reloaded.getResponse().getHeader(HttpHeaders.SET_COOKIE)).contains("Max-Age=2592000");
+        mvc.perform(post(REFRESH)
+                        .header(RefreshTokenCookie.TRANSPORT_HEADER, RefreshTokenCookie.COOKIE)
+                        .cookie(new Cookie(RefreshTokenCookie.NAME, cookieValueOf(reloaded))))
+                .andExpect(status().isOk());
     }
 
     /** UC-05 with D-174: a cookie sign-out answers 204, ends the session and clears the cookie. */

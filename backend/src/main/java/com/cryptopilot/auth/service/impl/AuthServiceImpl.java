@@ -15,6 +15,7 @@ import com.cryptopilot.auth.service.LiveSessions;
 import com.cryptopilot.common.exception.BusinessException;
 import com.cryptopilot.common.exception.ErrorCode;
 import com.cryptopilot.common.exception.RetryLaterException;
+import com.cryptopilot.common.lock.UserLock;
 import com.cryptopilot.common.util.UuidV7;
 import com.cryptopilot.user.LoginCredentials;
 import com.cryptopilot.user.UserApi;
@@ -67,7 +68,8 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>{@link #resendVerification} stops the previous links working and writes a new one, which
  *       SRS 3.2.2 requires to happen as one step.
  *   <li>{@link #refresh} retires a token and inserts its successor, which have to commit together or
- *       a client is left holding a value that has been spent and no replacement.
+ *       a client is left holding a value that has been spent and no replacement. {@link
+ *       #refreshFromCookie} does the same for the web client.
  *   <li>{@link #logout} revokes a family.
  * </ul>
  *
@@ -153,6 +155,15 @@ public class AuthServiceImpl implements AuthService {
      */
     static final String SESSION_OVER_DETAIL = "the refresh token presented is not a live session";
 
+    /**
+     * How long after its retirement the web client's cookie token is still exchanged. Long enough for a
+     * page reloaded while its refresh was on the way, short because a stolen copy works for as long.
+     */
+    static final Duration COOKIE_REUSE_GRACE = Duration.ofSeconds(10);
+
+    /** The scope of the per-user lock the cookie refreshes of one account run under. */
+    private static final String REFRESH_LOCK_SCOPE = "auth-cookie-refresh";
+
     private final UserApi users;
     private final UserTokenRepository tokens;
     private final VerificationResendRepository resendAttempts;
@@ -164,6 +175,7 @@ public class AuthServiceImpl implements AuthService {
     private final PasswordEncoder passwordEncoder;
     private final ApplicationEventPublisher events;
     private final SystemSettingApi settings;
+    private final UserLock locks;
     private final Clock clock;
 
     /**
@@ -193,6 +205,7 @@ public class AuthServiceImpl implements AuthService {
             PasswordEncoder passwordEncoder,
             ApplicationEventPublisher events,
             SystemSettingApi settings,
+            UserLock locks,
             Clock clock) {
         this.users = users;
         this.tokens = tokens;
@@ -205,6 +218,7 @@ public class AuthServiceImpl implements AuthService {
         this.passwordEncoder = passwordEncoder;
         this.events = events;
         this.settings = settings;
+        this.locks = locks;
         this.clock = clock;
         this.hashOfNothing = passwordEncoder.encode(tokenFactory.newToken());
     }
@@ -390,6 +404,47 @@ public class AuthServiceImpl implements AuthService {
 
         // A concurrent refresh redeemed it after the read above: that is a reuse too.
         if (tokens.markUsedIfUnused(token.getId(), now) == 0) {
+            throw reuseOf(token, now);
+        }
+        return issueSession(account, token.getTokenFamilyId(), successorWindowOf(token), now);
+    }
+
+    /**
+     * {@link #refresh} with a grace period for the web client's cookie: a token retired less than
+     * {@link #COOKIE_REUSE_GRACE} ago is exchanged while its family still holds an unused token.
+     *
+     * <p>"Still alive" and "one usable token at most" are the same statement: retiring the family's
+     * unused token answers how many there were. None means the session was ended, not rotated, and the
+     * presented token is refused like any other.
+     *
+     * <p>The refreshes of one account take turns. Without that, two late ones would both wait for the
+     * same successor, and the second would find it retired without seeing the one that replaced it.
+     *
+     * <p>Rule: SRS 3.2.3; D-174; TECHNICAL_DESIGN 7.15.
+     *
+     * <p>Reference: Lodderstedt, T. et al. (2025). <i>RFC 9700: Best Current Practice for OAuth 2.0
+     * Security</i>, section 4.14 (refresh token rotation and reuse detection). IETF.
+     */
+    @Transactional
+    public IssuedSession refreshFromCookie(String presentedToken) {
+        Instant now = clock.instant();
+        UserToken token = tokens.findByTokenHashAndTokenType(tokenFactory.digestOf(presentedToken), TokenType.REFRESH)
+                .orElseThrow(() -> sessionExpired("no refresh token matches the presented value"));
+        // Read before the lock: null here and retired by the time it is redeemed below means "just now".
+        Instant retiredAt = token.getUsedAt();
+
+        if (retiredAt != null && !now.isBefore(retiredAt.plus(COOKIE_REUSE_GRACE))) {
+            throw reuseOf(token, now);
+        }
+        if (!now.isBefore(token.getExpiresAt())) {
+            throw sessionExpired("the refresh token presented has expired");
+        }
+        UserSummary account = users.findForSessionRenewal(token.getUserId())
+                .orElseThrow(() -> sessionExpired("account " + token.getUserId() + " may no longer hold a session"));
+
+        locks.lock(REFRESH_LOCK_SCOPE, token.getUserId());
+        if (tokens.markUsedIfUnused(token.getId(), now) == 0
+                && tokens.revokeFamily(token.getTokenFamilyId(), now) == 0) {
             throw reuseOf(token, now);
         }
         return issueSession(account, token.getTokenFamilyId(), successorWindowOf(token), now);

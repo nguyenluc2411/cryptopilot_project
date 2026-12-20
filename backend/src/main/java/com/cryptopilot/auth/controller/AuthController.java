@@ -188,8 +188,9 @@ public class AuthController {
      * was rolled back, the token still works, and clearing it would sign the person out over one
      * passing error. A request without the cookie is answered like an unknown token: 401, MSG44.
      *
-     * <p>Two tabs that refresh at the same moment send the same cookie, and the second is a reuse that
-     * ends the session (TECHNICAL_DESIGN 7.15); the web client runs one refresh at a time across tabs.
+     * <p>A page reloaded while its refresh is on the way sends the retired cookie again. The service
+     * exchanges it for ten seconds while the session is alive; later it is a reuse that ends the session
+     * (TECHNICAL_DESIGN 7.15). The web client still runs one refresh at a time across tabs.
      */
     @Operation(summary = "Rotate the refresh token held in the cookie (UC-05, web)")
     @ApiResponse(responseCode = "200", description = "New session; Set-Cookie carries the new refresh token")
@@ -200,8 +201,8 @@ public class AuthController {
     public SessionResponse refreshWithCookie(HttpServletRequest request, HttpServletResponse response) {
         try {
             // No cookie is presented as an empty value, which no token digest matches: MSG44 like any other.
-            IssuedSession session =
-                    authService.refresh(refreshCookie.readFrom(request).orElse(""));
+            IssuedSession session = authService.refreshFromCookie(
+                    refreshCookie.readFrom(request).orElse(""));
             refreshCookie.write(session, response);
             return cookieSessionResponse(session);
         } catch (BusinessException refused) {
