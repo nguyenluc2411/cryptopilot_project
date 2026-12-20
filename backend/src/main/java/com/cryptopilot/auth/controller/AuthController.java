@@ -11,6 +11,8 @@ import com.cryptopilot.auth.dto.request.VerifyEmailRequest;
 import com.cryptopilot.auth.dto.response.SessionResponse;
 import com.cryptopilot.auth.model.IssuedSession;
 import com.cryptopilot.auth.service.AuthService;
+import com.cryptopilot.common.exception.BusinessException;
+import com.cryptopilot.common.exception.ErrorCode;
 import com.cryptopilot.common.web.MessageResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -181,9 +183,10 @@ public class AuthController {
     /**
      * Rotates the refresh token held in the web client's cookie (D-174). No body is read.
      *
-     * <p>The cookie is cleared before the service is called and replaced only when the rotation
-     * succeeds, so every refusal also tells the browser to forget a value that no longer works. A
-     * request without the cookie is answered like an unknown token: 401, MSG44.
+     * <p>The cookie is replaced when the rotation succeeds and cleared when the session is refused, so
+     * the browser forgets a value that no longer works. Any other failure leaves it alone: the rotation
+     * was rolled back, the token still works, and clearing it would sign the person out over one
+     * passing error. A request without the cookie is answered like an unknown token: 401, MSG44.
      *
      * <p>Two tabs that refresh at the same moment send the same cookie, and the second is a reuse that
      * ends the session (TECHNICAL_DESIGN 7.15); the web client runs one refresh at a time across tabs.
@@ -195,12 +198,18 @@ public class AuthController {
             description = "MSG44: no cookie, or not a live session; Set-Cookie clears the cookie")
     @PostMapping(value = "/refresh", headers = RefreshTokenCookie.COOKIE_TRANSPORT)
     public SessionResponse refreshWithCookie(HttpServletRequest request, HttpServletResponse response) {
-        refreshCookie.clear(response);
-        // No cookie is presented as an empty value, which no token digest matches: MSG44 like any other.
-        IssuedSession session =
-                authService.refresh(refreshCookie.readFrom(request).orElse(""));
-        refreshCookie.write(session, response);
-        return cookieSessionResponse(session);
+        try {
+            // No cookie is presented as an empty value, which no token digest matches: MSG44 like any other.
+            IssuedSession session =
+                    authService.refresh(refreshCookie.readFrom(request).orElse(""));
+            refreshCookie.write(session, response);
+            return cookieSessionResponse(session);
+        } catch (BusinessException refused) {
+            if (refused.errorCode() == ErrorCode.SESSION_EXPIRED) {
+                refreshCookie.clear(response);
+            }
+            throw refused;
+        }
     }
 
     /**
@@ -253,15 +262,18 @@ public class AuthController {
 
     /**
      * Ends the session whose refresh token is in the web client's cookie, and clears the cookie (D-174).
-     * No body is read. 204 always, with or without a cookie, for the reason {@link #logout} gives.
+     * No body is read. 204 with or without a cookie, for the reason {@link #logout} gives.
+     *
+     * <p>The cookie is cleared before the service is called, so a sign-out the server fails to record
+     * still takes the token out of the browser.
      */
     @Operation(summary = "End the session held in the cookie (UC-05, web)")
     @ApiResponse(responseCode = "204", description = "Session ended; Set-Cookie clears the cookie")
     @PostMapping(value = "/logout", headers = RefreshTokenCookie.COOKIE_TRANSPORT)
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void logoutWithCookie(HttpServletRequest request, HttpServletResponse response) {
-        refreshCookie.readFrom(request).ifPresent(token -> authService.logout(token, null));
         refreshCookie.clear(response);
+        refreshCookie.readFrom(request).ifPresent(token -> authService.logout(token, null));
     }
 
     /**
