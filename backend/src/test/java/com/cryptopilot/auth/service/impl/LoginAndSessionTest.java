@@ -511,6 +511,69 @@ class LoginAndSessionTest {
                 .isEqualTo(ErrorCode.SESSION_EXPIRED);
     }
 
+    // ------------------------------------------------------------------- the web client's grace period (D-174)
+
+    /** Up to the last instant of the ten seconds the retired token is exchanged, and one usable token remains. */
+    @Test
+    void D174_aCookieTokenRetiredLessThanTenSecondsAgo_isExchanged_andItsFirstSuccessorIsRetired() {
+        verifiedAccount("grace");
+        IssuedSession first = authService.login("grace" + TEST_DOMAIN, PASSWORD, false);
+        IssuedSession lost = authService.refreshFromCookie(first.refreshToken());
+        clock.advance(Duration.ofSeconds(10).minusMillis(1));
+
+        IssuedSession received = authService.refreshFromCookie(first.refreshToken());
+
+        assertThat(familyOf(received)).isEqualTo(familyOf(first));
+        assertThat(usedAtOf(lost.refreshToken())).isNotNull();
+        assertThat(usedAtOf(received.refreshToken())).isNull();
+        assertThat(jwtDecoder.decode(received.accessToken())).isNotNull();
+    }
+
+    /** At ten seconds it is a reuse again, and ends the session (TECHNICAL_DESIGN 7.15). */
+    @Test
+    void D174_aCookieTokenRetiredTenSecondsAgo_endsTheSession() {
+        verifiedAccount("grace-over");
+        IssuedSession first = authService.login("grace-over" + TEST_DOMAIN, PASSWORD, false);
+        IssuedSession second = authService.refreshFromCookie(first.refreshToken());
+        clock.advance(Duration.ofSeconds(10));
+
+        assertThatExceptionOfType(BusinessException.class)
+                .isThrownBy(() -> authService.refreshFromCookie(first.refreshToken()))
+                .satisfies(refused -> assertThat(refused.errorCode()).isEqualTo(ErrorCode.SESSION_EXPIRED));
+        assertThat(usedAtOf(second.refreshToken())).isNotNull();
+    }
+
+    /** Signing out retires tokens the way a rotation does; the grace period must not undo it. */
+    @Test
+    void UC05_aSessionSignedOutAMomentAgo_isNotReopenedByTheGracePeriod() {
+        verifiedAccount("grace-signed-out");
+        IssuedSession first = authService.login("grace-signed-out" + TEST_DOMAIN, PASSWORD, false);
+        IssuedSession second = authService.refreshFromCookie(first.refreshToken());
+        authService.logout(second.refreshToken(), null);
+
+        for (IssuedSession retired : List.of(first, second)) {
+            assertThatExceptionOfType(BusinessException.class)
+                    .isThrownBy(() -> authService.refreshFromCookie(retired.refreshToken()))
+                    .satisfies(refused -> assertThat(refused.errorCode()).isEqualTo(ErrorCode.SESSION_EXPIRED));
+        }
+    }
+
+    /** Several reloads at the same moment: every one is answered, and the session keeps one usable token. */
+    @Test
+    void D174_concurrentCookieRefreshesOfOneToken_allSucceed_andLeaveOneUsableToken() throws Exception {
+        verifiedAccount("grace-parallel");
+        IssuedSession signIn = authService.login("grace-parallel" + TEST_DOMAIN, PASSWORD, false);
+
+        List<Object> outcomes =
+                concurrently(PARALLEL_REQUESTS, () -> authService.refreshFromCookie(signIn.refreshToken()));
+
+        assertThat(outcomes).hasSize(PARALLEL_REQUESTS).allSatisfy(outcome -> assertThat(outcome)
+                .isInstanceOf(IssuedSession.class));
+        assertThat(outcomes)
+                .filteredOn(outcome -> usedAtOf(((IssuedSession) outcome).refreshToken()) == null)
+                .hasSize(1);
+    }
+
     /**
      * RFC 9700 4.14 with the strict policy: the retention sweep keeps a used token until its own expiry, so a replay
      * after a sweep is still recognised and still ends the family.
