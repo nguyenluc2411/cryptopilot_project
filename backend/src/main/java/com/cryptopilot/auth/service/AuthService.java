@@ -102,6 +102,23 @@ public interface AuthService {
     IssuedSession refresh(String presentedToken);
 
     /**
+     * {@link #refresh} for the web client, whose token lives in a cookie every tab and every page load
+     * shares: a token retired less than ten seconds ago is still exchanged, while its session is alive.
+     *
+     * <p>A page reloaded while its refresh is on the way never stores the cookie the server answered
+     * with, so the next page presents the token that was just retired. Without the ten seconds that is
+     * indistinguishable from a replay and signs the person out.
+     *
+     * <p>The session has to be alive because signing out, a password change and a revocation retire a
+     * token the same way a rotation does, and none of them may be undone. The successor the first
+     * exchange issued is retired in turn, so a session still holds one usable token at most; whoever
+     * keeps presenting the other one after the ten seconds ends the session, as before.
+     *
+     * @throws BusinessException {@code SESSION_EXPIRED} (MSG44)
+     */
+    IssuedSession refreshFromCookie(String presentedToken);
+
+    /**
      * Ends a session (SRS UC-05, section 3.2.3).
      *
      * <p>Revokes the presented refresh token and every other token of its family, so that no value

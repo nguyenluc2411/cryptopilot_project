@@ -28,7 +28,7 @@ import org.springframework.web.socket.messaging.WebSocketStompClient;
  * One origin list governs both the REST API and the STOMP handshake: the configured origin passes the preflight and
  * opens the socket, any other origin is refused on both.
  *
- * <p>Rule: TECHNICAL_DESIGN 5.3.
+ * <p>Rule: TECHNICAL_DESIGN 5.3; D-174.
  */
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -55,6 +55,28 @@ class CorsPolicyTest {
                         .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "Authorization, Content-Type"))
                 .andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, WEB_APP))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
+    }
+
+    /**
+     * D-174: the web client's cookie refresh, a credentialed request with the transport header, passes the preflight
+     * from the configured origin, and only from it.
+     */
+    @Test
+    void D174_aCookieRefreshPreflight_isAllowedFromTheConfiguredOriginOnly() throws Exception {
+        mvc.perform(options("/api/v1/auth/refresh")
+                        .header(HttpHeaders.ORIGIN, WEB_APP)
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST")
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "X-Session-Transport"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, WEB_APP))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
+
+        mvc.perform(options("/api/v1/auth/refresh")
+                        .header(HttpHeaders.ORIGIN, FOREIGN)
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST")
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "X-Session-Transport"))
+                .andExpect(status().isForbidden())
                 .andExpect(header().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS));
     }
 

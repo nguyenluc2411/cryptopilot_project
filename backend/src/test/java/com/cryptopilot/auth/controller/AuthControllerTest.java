@@ -9,7 +9,9 @@ import com.cryptopilot.auth.event.PasswordResetTokenIssued;
 import com.cryptopilot.auth.event.VerificationTokenIssued;
 import com.cryptopilot.support.MutableTestClock;
 import com.cryptopilot.support.TestcontainersConfig;
+import jakarta.servlet.http.Cookie;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -44,7 +46,8 @@ import org.springframework.transaction.event.TransactionalEventListener;
  * minutes" and nothing to put in it.
  *
  * <p>Rule: SRS UC-01, UC-02, UC-03, UC-05, sections 3.2.1, 3.2.2, 3.2.3 and 5.3; messages MSG01,
- * MSG02, MSG03, MSG04, MSG05, MSG06, MSG07, MSG08, MSG09, MSG10, MSG11, MSG44.
+ * MSG02, MSG03, MSG04, MSG05, MSG06, MSG07, MSG08, MSG09, MSG10, MSG11, MSG44; D-174 (the web client's refresh
+ * cookie).
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -450,6 +453,187 @@ class AuthControllerTest {
                 .andExpect(status().isNoContent());
     }
 
+    /**
+     * D-174: the web sign-in sets the refresh token as an HttpOnly, Secure, SameSite=Strict cookie scoped to the auth
+     * paths, and leaves it out of the body. Without Remember me the cookie has no Max-Age, so it ends with the browser.
+     */
+    @Test
+    void D174_aCookieSignIn_setsAnHttpOnlyCookie_andLeavesTheTokenOutOfTheBody() throws Exception {
+        registerAndVerify("cookie-signin");
+
+        MvcResult result = mvc.perform(post(LOGIN)
+                        .header(RefreshTokenCookie.TRANSPORT_HEADER, RefreshTokenCookie.COOKIE)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginOf("cookie-signin", "Abcdefg1", false)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty())
+                .andExpect(jsonPath("$.refreshToken").doesNotExist())
+                .andExpect(jsonPath("$.refreshTokenExpiresAt").value("2026-09-28T10:00:00Z"))
+                .andExpect(jsonPath("$.role").value("TRADER"))
+                .andReturn();
+
+        String setCookie = result.getResponse().getHeader(HttpHeaders.SET_COOKIE);
+        assertThat(setCookie)
+                .startsWith(RefreshTokenCookie.NAME + "=")
+                .contains("Path=/api/v1/auth", "Secure", "HttpOnly", "SameSite=Strict")
+                .doesNotContain("Max-Age");
+        assertThat(result.getResponse().getContentAsString()).doesNotContain(cookieValueOf(result));
+    }
+
+    /** SRS 3.2.3 with D-174: a remembered web sign-in keeps the cookie for the thirty days the token lives. */
+    @Test
+    void D174_aRememberedCookieSignIn_keepsTheCookieUntilTheTokenExpires() throws Exception {
+        registerAndVerify("cookie-remembered");
+
+        MvcResult result = mvc.perform(post(LOGIN)
+                        .header(RefreshTokenCookie.TRANSPORT_HEADER, RefreshTokenCookie.COOKIE)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginOf("cookie-remembered", "Abcdefg1", true)))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        assertThat(result.getResponse().getHeader(HttpHeaders.SET_COOKIE)).contains("Max-Age=2592000");
+    }
+
+    /** D-174: a cookie refresh reads no body, rotates the cookie, and keeps a remembered session remembered. */
+    @Test
+    void D174_aCookieRefresh_rotatesTheCookie_andKeepsRememberMe() throws Exception {
+        registerAndVerify("cookie-renew");
+        String first = cookieSignIn("cookie-renew", true);
+
+        MvcResult result = mvc.perform(post(REFRESH)
+                        .header(RefreshTokenCookie.TRANSPORT_HEADER, RefreshTokenCookie.COOKIE)
+                        .cookie(new Cookie(RefreshTokenCookie.NAME, first)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty())
+                .andExpect(jsonPath("$.refreshToken").doesNotExist())
+                .andReturn();
+
+        String second = cookieValueOf(result);
+        assertThat(second).isNotBlank().isNotEqualTo(first);
+        assertThat(result.getResponse().getHeader(HttpHeaders.SET_COOKIE)).contains("Max-Age=2592000");
+    }
+
+    /** D-174: no cookie is answered like an unknown token, MSG44, and the answer tells the browser to drop it. */
+    @Test
+    void D174_aCookieRefreshWithoutTheCookie_answersMsg44AndClearsIt() throws Exception {
+        MvcResult result = mvc.perform(
+                        post(REFRESH).header(RefreshTokenCookie.TRANSPORT_HEADER, RefreshTokenCookie.COOKIE))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.messageCode").value("MSG44"))
+                .andReturn();
+
+        assertThat(result.getResponse().getHeader(HttpHeaders.SET_COOKIE))
+                .startsWith(RefreshTokenCookie.NAME + "=;")
+                .contains("Max-Age=0");
+    }
+
+    /**
+     * TECHNICAL_DESIGN 7.15 holds for the cookie too, from ten seconds after the rotation: a retired cookie value
+     * presented again is a reuse, answered MSG44, the session it came from ends, and the cookie is cleared.
+     */
+    @Test
+    void D174_aRetiredCookie_answersMsg44_endsTheSession_andClearsIt() throws Exception {
+        registerAndVerify("cookie-replayed");
+        String first = cookieSignIn("cookie-replayed", false);
+        String second = cookieValueOf(mvc.perform(post(REFRESH)
+                        .header(RefreshTokenCookie.TRANSPORT_HEADER, RefreshTokenCookie.COOKIE)
+                        .cookie(new Cookie(RefreshTokenCookie.NAME, first)))
+                .andExpect(status().isOk())
+                .andReturn());
+        clock.advance(Duration.ofSeconds(10));
+
+        MvcResult replay = mvc.perform(post(REFRESH)
+                        .header(RefreshTokenCookie.TRANSPORT_HEADER, RefreshTokenCookie.COOKIE)
+                        .cookie(new Cookie(RefreshTokenCookie.NAME, first)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.messageCode").value("MSG44"))
+                .andReturn();
+
+        assertThat(replay.getResponse().getHeader(HttpHeaders.SET_COOKIE)).contains("Max-Age=0");
+        mvc.perform(post(REFRESH)
+                        .header(RefreshTokenCookie.TRANSPORT_HEADER, RefreshTokenCookie.COOKIE)
+                        .cookie(new Cookie(RefreshTokenCookie.NAME, second)))
+                .andExpect(status().isUnauthorized());
+    }
+
+    /** A page reloaded before the rotated cookie arrived presents the old one again, and stays signed in. */
+    @Test
+    void D174_aCookieRetiredAMomentAgo_isExchangedAgain() throws Exception {
+        registerAndVerify("cookie-reloaded");
+        String first = cookieSignIn("cookie-reloaded", true);
+        mvc.perform(post(REFRESH)
+                        .header(RefreshTokenCookie.TRANSPORT_HEADER, RefreshTokenCookie.COOKIE)
+                        .cookie(new Cookie(RefreshTokenCookie.NAME, first)))
+                .andExpect(status().isOk());
+
+        MvcResult reloaded = mvc.perform(post(REFRESH)
+                        .header(RefreshTokenCookie.TRANSPORT_HEADER, RefreshTokenCookie.COOKIE)
+                        .cookie(new Cookie(RefreshTokenCookie.NAME, first)))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        assertThat(reloaded.getResponse().getHeader(HttpHeaders.SET_COOKIE)).contains("Max-Age=2592000");
+        mvc.perform(post(REFRESH)
+                        .header(RefreshTokenCookie.TRANSPORT_HEADER, RefreshTokenCookie.COOKIE)
+                        .cookie(new Cookie(RefreshTokenCookie.NAME, cookieValueOf(reloaded))))
+                .andExpect(status().isOk());
+    }
+
+    /** UC-05 with D-174: a cookie sign-out answers 204, ends the session and clears the cookie. */
+    @Test
+    void D174_aCookieLogout_endsTheSession_andClearsTheCookie() throws Exception {
+        registerAndVerify("cookie-signout");
+        String token = cookieSignIn("cookie-signout", false);
+
+        MvcResult result = mvc.perform(post(LOGOUT)
+                        .header(RefreshTokenCookie.TRANSPORT_HEADER, RefreshTokenCookie.COOKIE)
+                        .cookie(new Cookie(RefreshTokenCookie.NAME, token)))
+                .andExpect(status().isNoContent())
+                .andReturn();
+
+        assertThat(result.getResponse().getHeader(HttpHeaders.SET_COOKIE)).contains("Max-Age=0");
+        mvc.perform(post(REFRESH)
+                        .header(RefreshTokenCookie.TRANSPORT_HEADER, RefreshTokenCookie.COOKIE)
+                        .cookie(new Cookie(RefreshTokenCookie.NAME, token)))
+                .andExpect(status().isUnauthorized());
+    }
+
+    /** And without a cookie it still answers 204, like the body sign-out. */
+    @Test
+    void D174_aCookieLogoutWithoutTheCookie_answersNoContentToo() throws Exception {
+        mvc.perform(post(LOGOUT).header(RefreshTokenCookie.TRANSPORT_HEADER, RefreshTokenCookie.COOKIE))
+                .andExpect(status().isNoContent());
+    }
+
+    /**
+     * D-174, the forgery guard: the cookie is read only with the transport header, which a page on another site
+     * cannot send without a preflight. A request that carries the cookie alone reaches the body handler and is
+     * refused there, and the session stays alive.
+     */
+    @Test
+    void D174_theCookieAlone_withoutTheTransportHeader_isNotRead() throws Exception {
+        registerAndVerify("cookie-forged");
+        String token = cookieSignIn("cookie-forged", false);
+
+        mvc.perform(post(REFRESH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}")
+                        .cookie(new Cookie(RefreshTokenCookie.NAME, token)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.messageCode").value("MSG01"));
+        mvc.perform(post(LOGOUT)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}")
+                        .cookie(new Cookie(RefreshTokenCookie.NAME, token)))
+                .andExpect(status().isBadRequest());
+
+        mvc.perform(post(REFRESH)
+                        .header(RefreshTokenCookie.TRANSPORT_HEADER, RefreshTokenCookie.COOKIE)
+                        .cookie(new Cookie(RefreshTokenCookie.NAME, token)))
+                .andExpect(status().isOk());
+    }
+
     /** An empty body is a validation failure, and MSG01, before anything looks at a credential. */
     @Test
     void MSG01_aSignInWithNoCredentials_answersBadRequest() throws Exception {
@@ -596,6 +780,23 @@ class AuthControllerTest {
                 .getResponse()
                 .getContentAsString();
         return com.jayway.jsonpath.JsonPath.read(body, "$.refreshToken");
+    }
+
+    /** Signs in over the cookie transport and answers the refresh token the cookie carries. */
+    private String cookieSignIn(String localPart, boolean rememberMe) throws Exception {
+        return cookieValueOf(mvc.perform(post(LOGIN)
+                        .header(RefreshTokenCookie.TRANSPORT_HEADER, RefreshTokenCookie.COOKIE)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginOf(localPart, "Abcdefg1", rememberMe)))
+                .andExpect(status().isOk())
+                .andReturn());
+    }
+
+    /** The value of the refresh cookie a response sets. */
+    private static String cookieValueOf(MvcResult result) {
+        String setCookie = result.getResponse().getHeader(HttpHeaders.SET_COOKIE);
+        assertThat(setCookie).as("Set-Cookie").startsWith(RefreshTokenCookie.NAME + "=");
+        return setCookie.substring(RefreshTokenCookie.NAME.length() + 1, setCookie.indexOf(';'));
     }
 
     /** The body of a refused sign-in, with the correlation id removed so two can be compared. */
